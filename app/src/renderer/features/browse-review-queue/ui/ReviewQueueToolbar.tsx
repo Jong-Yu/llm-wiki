@@ -3,15 +3,7 @@ import type {
   TodoKind,
   ReviewQueuePage as ReviewQueueResult,
 } from '../model/reviewQueue.types';
-import type { LucideIcon } from 'lucide-react';
-import {
-  CircleDashedIcon,
-  FileWarningIcon,
-  FileSearchIcon,
-  XIcon,
-  SearchIcon,
-  RefreshCwIcon,
-} from 'lucide-react';
+import { XIcon, SearchIcon, RefreshCwIcon } from 'lucide-react';
 import type { TodoFilter } from '../model/reviewQueuePresentation';
 import type { JSX, ChangeEvent } from 'react';
 import { TodoTabs } from './TodoTabs';
@@ -22,24 +14,16 @@ import {
   InputGroup,
   Button,
 } from '@renderer/shared/ui/kit';
-import { todoKindLabels } from '../model/reviewQueuePresentation';
+import { todoKindLooks } from './todoKindLooks';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { cn } from '@renderer/shared/lib/cn';
 
 import type { Dispatch } from 'react';
 import type { ReviewQueueModel } from '../model/useReviewQueue';
 
-const kindToggleIcons: Record<TodoKind, { icon: LucideIcon; tone: string }> = {
-  relation: { icon: CircleDashedIcon, tone: 'text-info' },
-  content: { icon: FileWarningIcon, tone: 'text-warning' },
-  extract: { icon: FileSearchIcon, tone: '' },
-};
-
 const todoKinds: readonly (TodoKind | 'all')[] = [
   'all',
-  'relation',
-  'content',
-  'extract',
+  ...(Object.keys(todoKindLooks) as TodoKind[]),
 ];
 
 type ReviewQueueToolbarProps = {
@@ -48,6 +32,8 @@ type ReviewQueueToolbarProps = {
   kindCounts: Record<TodoKind | 'all', number>;
   todo: TodoFilter;
   setTodo: Dispatch<SetStateAction<TodoFilter>>;
+  /** 주소로 고른 문서 경로입니다. */
+  document: string | null;
   clearDocument: () => void;
   tooLong: boolean;
   searchErrorId: string;
@@ -62,6 +48,7 @@ export function ReviewQueueToolbar({
   kindCounts,
   todo,
   setTodo,
+  document,
   clearDocument,
   tooLong,
   searchErrorId,
@@ -87,12 +74,12 @@ export function ReviewQueueToolbar({
           }}
         >
           {todoKinds.map((kind: TodoKind | 'all'): JSX.Element => {
-            const look = kind === 'all' ? null : kindToggleIcons[kind];
+            const look = kind === 'all' ? null : todoKindLooks[kind];
             const KindIcon = look?.icon;
             return (
               <ToggleGroupItem key={kind} value={kind} data-todo-kind={kind}>
-                {KindIcon && <KindIcon className={look.tone} />}
-                {kind === 'all' ? '전체' : todoKindLabels[kind]}
+                {KindIcon && <KindIcon className={look.toggleTone} />}
+                {look?.label ?? '전체'}
                 <span className="tabular-nums text-muted-foreground">
                   {kindCounts[kind]}
                 </span>
@@ -100,9 +87,9 @@ export function ReviewQueueToolbar({
             );
           })}
         </ToggleGroup>
-        {todo.document && (
+        {document && (
           <Badge variant="outline" className="h-8 gap-2 pl-3 pr-1 text-sm">
-            문서: {documentDisplayName(todo.document)}
+            문서: {documentDisplayName(document)}
             <button
               type="button"
               data-slot="chip-remove"

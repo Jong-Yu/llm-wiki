@@ -3,13 +3,14 @@
 # 현재 검토/전문가 판단을 반영한 결과는 reviews 도구로 확인한다. 관점 필터가 추출 범위를 줄이는 근거는 아니다.
 
 
-from typing import Annotated, Callable, Literal
+from typing import Annotated, Literal
 
 from mcp.server import MCPServer
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, JsonValue, StrictInt, StrictStr
 
 from core.modules.knowledge.impact import ImpactStore
+from core.mcp.request_context import require_scope
 from core.mcp.results import _invoke
 from core.mcp.schemas import ImpactBaselineInput, RevisionInput
 from core.modules.ontology.submission import (
@@ -18,11 +19,9 @@ from core.modules.ontology.submission import (
 )
 from core.modules.ontology.constants import MAX_CONTEXT_DOCUMENTS
 from core.modules.ontology.store import OntologyStore
-from core.modules.documents.store import WikiStore
 
 
-# 단일 저장소와 tenant 서버가 같은 기계 그래프 도구를 재사용하게 등록한다.
-def _register_ontology_tools(server: MCPServer, get_store: Callable[[], WikiStore]) -> None:
+def _register_ontology_tools(server: MCPServer) -> None:
     """기계 그래프 도구를 등록한다."""
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
@@ -45,7 +44,7 @@ def _register_ontology_tools(server: MCPServer, get_store: Callable[[], WikiStor
         must independently recheck current source/review revisions at save time.
         The selected profile never filters the submitted graph.
         """
-        store = get_store()
+        store = require_scope().store
         return _invoke(store, "ontology_validate_draft", lambda: OntologyStore(store).validate_draft(
             document, expected_revision, submission, schema=build_submission_schema(), max_errors=max_errors,
         ))
@@ -124,7 +123,7 @@ def _register_ontology_tools(server: MCPServer, get_store: Callable[[], WikiStor
         null is invalid. It describes source-scoped multiplicity, not concrete
         pairings, implementation, approval or legal authority.
         """
-        store = get_store()
+        store = require_scope().store
         ontology = OntologyStore(store)
         return _invoke(store, "ontology_generate", lambda: ontology.generate(
             document, expected_revision,
@@ -163,7 +162,7 @@ def _register_ontology_tools(server: MCPServer, get_store: Callable[[], WikiStor
         Use ontology_review_query in tenant mode for the effective reviewed graph.
         """
         # nullable을 피해야 SDK 전처리가 "null"/"[]" 같은 실제 domain 문자열을 바꾸지 않는다.
-        store = get_store()
+        store = require_scope().store
         ontology = OntologyStore(store)
         return _invoke(store, "ontology_query", lambda: ontology.query(
             document, domain=domain or None, viewpoint=viewpoint or None,
@@ -200,7 +199,7 @@ def _register_ontology_tools(server: MCPServer, get_store: Callable[[], WikiStor
         These are machine extraction graphs, without human decisions applied.
         Use ontology_review_query for effective reviewed claims and review history.
         """
-        store = get_store()
+        store = require_scope().store
         return _invoke(store, "ontology_context", lambda: OntologyStore(store).context(
             documents, domain=domain or None, viewpoint=viewpoint or None,
         ))
@@ -231,12 +230,12 @@ def _register_ontology_tools(server: MCPServer, get_store: Callable[[], WikiStor
         history or ontology data and does not follow or execute linked content.
         Concept candidates use machine graphs; human review is not applied here.
         """
-        store = get_store()
+        store = require_scope().store
         return _invoke(store, "ontology_connections", lambda: OntologyStore(store).connections(document, limit))
 
 
 # tenant 전용 변경 영향 조회를 별도로 등록한다. 저장 성공과 영향 조회 성공은 서로 다른 결과다.
-def _register_impact_tool(server: MCPServer, get_store: Callable[[], WikiStore]) -> None:
+def _register_impact_tool(server: MCPServer) -> None:
     """영향 조회는 기존 계약대로 tenant 서버에서만 등록한다."""
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
@@ -274,7 +273,7 @@ def _register_impact_tool(server: MCPServer, get_store: Callable[[], WikiStore])
         query failure cannot reverse that save and must never trigger its retry.
         The snapshot can become outdated; reread before editing or answering.
         """
-        store = get_store()
+        store = require_scope().store
         return _invoke(store, "ontology_impact", lambda: ImpactStore(store).query(
             document, limit, baseline=None if baseline is None else baseline.model_dump(),
             domain=domain or None, viewpoint=viewpoint or None,

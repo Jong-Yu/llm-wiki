@@ -1,14 +1,7 @@
 import type { JSX, ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { documentDisplayName } from '@renderer/domains/documents';
-import {
-  ArrowRight,
-  Check,
-  CircleHelp,
-  FileText,
-  Sparkles,
-} from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { ArrowRight, FileText } from 'lucide-react';
 import {
   Button,
   Tabs,
@@ -29,6 +22,11 @@ import type {
 } from '../model/ontologyMap.types';
 import { OntologyGlossaryCard } from './OntologyGlossaryCard';
 import { OntologyValue } from './OntologyValue';
+import {
+  originChip,
+  originIcons,
+  originLabels,
+} from '../model/ontologyMapStyle';
 import { sourceAnchorValue } from '../model/sourceAnchors';
 import { conceptKey, valueObject } from '../model/buildOntologyGraph';
 import {
@@ -224,7 +222,7 @@ export function OntologyConceptDetails({
                   );
                   const qualifier = ontologyQualifierSummary(assertion.value);
                   const candidate = assertion.origin === 'candidate';
-                  const OriginIcon = originIcon[assertion.origin];
+                  const OriginIcon = originIcons[assertion.origin];
                   return (
                     <button
                       data-slot="map-control"
@@ -261,7 +259,9 @@ export function OntologyConceptDetails({
                           <OriginIcon className="size-3" aria-hidden="true" />
                           {assertion.claim?.authored_kind === 'source'
                             ? '원문 추가'
-                            : originText[assertion.origin]}
+                            : assertion.origin === 'expert'
+                              ? '전문가 승인'
+                              : originLabels[assertion.origin]}
                         </span>
                       )}
                     </button>
@@ -321,19 +321,3 @@ export function OntologyConceptDetails({
     </Tabs>
   );
 }
-
-const originText: Record<MapAssertion['origin'], string> = {
-  machine: 'AI 추출',
-  expert: '전문가 승인',
-  candidate: '후보',
-};
-const originIcon: Record<MapAssertion['origin'], LucideIcon> = {
-  machine: Sparkles,
-  expert: Check,
-  candidate: CircleHelp,
-};
-const originChip: Record<MapAssertion['origin'], string> = {
-  machine: 'border-info/40 bg-info-soft text-info',
-  expert: 'border-expert/50 bg-expert-soft text-expert',
-  candidate: 'border-candidate/50 bg-candidate-soft text-candidate',
-};

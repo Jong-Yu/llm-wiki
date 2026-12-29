@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { JSX, ReactNode, ComponentType } from 'react';
 import { Link } from 'react-router';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
-import { useWorkspaceTools } from '../model/useWorkspaceTools';
+import { useServerConnection } from '../model/useServerConnection';
 import type {
   AccountRequest,
   RememberedAccount,
@@ -48,6 +48,35 @@ type WorkspaceLoginProps = {
   }>;
 };
 
+/** 저장한 로그인을 확인하는 동안의 안내입니다. 확인 중인 계정과 서버를 알면 함께 보입니다(시안 LG-09). */
+function CheckingLogin({
+  account,
+}: {
+  account: RememberedAccount | null;
+}): JSX.Element {
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 rounded-lg border bg-muted/40 p-3 text-sm"
+    >
+      <Loader2
+        aria-hidden="true"
+        className="size-4 shrink-0 animate-spin text-primary"
+      />
+      <span className="grid min-w-0 gap-0.5">
+        <span>저장한 로그인 상태를 확인하고 있습니다</span>
+        {account && (
+          <span className="truncate text-xs text-muted-foreground">
+            {[account.name, serverHost(account.serverUrl)]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
 /** 인증이 없는 동안 자료 화면을 내리고 로그인 또는 공개 가이드를 표시합니다. */
 export function WorkspaceLogin({
   children,
@@ -55,7 +84,7 @@ export function WorkspaceLogin({
   adminContent,
   waitingRequest: RequestPanel,
 }: WorkspaceLoginProps): JSX.Element {
-  const tools = useWorkspaceTools(false);
+  const tools = useServerConnection();
   // 최근 계정이 있으면 계정 고르기를 먼저 보이고, ‘다른 계정으로 로그인’을 누르면 입력 화면으로 갑니다.
   const [loginName, setLoginName] = useState('');
   const [hint, setHint] = useState<RememberedAccount | null>(null);
@@ -107,7 +136,6 @@ export function WorkspaceLogin({
   // 첫 관리자는 아직 어느 공간에도 없으므로 배정 대기 화면에서 관리자 영역을 바로 엽니다.
   if (admin && adminContent) return <>{adminContent}</>;
   const account = tools.connection?.rememberedAccount;
-  const checkingAccount = checkingSaved ? hint : account;
   const recent = tools.connection?.recentAccounts ?? [];
   const askRelogin = !waiting && !!tools.connection?.warning && !relogin;
   // 시안 LG-10: 로그인 상태를 읽지 못하면 상자 하나에 새로고침을 둡니다.
@@ -124,9 +152,7 @@ export function WorkspaceLogin({
       <TriangleAlert />
       <AlertTitle>{tools.connectionError.title}</AlertTitle>
       <AlertDescription>
-        {formShown &&
-        loginName &&
-        tools.connectionError.title === '로그인하지 못했습니다'
+        {formShown && loginName && tools.connectionError.accountNotFound
           ? `‘${loginName}’ 계정을 이 서버에서 찾을 수 없습니다. 이름을 확인하거나 회원가입하세요.`
           : tools.connectionError.detail}
       </AlertDescription>
@@ -151,6 +177,104 @@ export function WorkspaceLogin({
         actions={actions}
       />
     );
+  }
+  /** 연결 상태에 맞는 본문 하나를 고릅니다. 다시 로그인을 묻는 동안에는 위 알림만 보입니다. */
+  function body(): JSX.Element | null {
+    if (askRelogin) return null;
+    if (waiting)
+      return RequestPanel && !admin ? (
+        <RequestPanel
+          key={
+            tools.connection?.status === 'connected'
+              ? tools.connection.connectionId
+              : undefined
+          }
+        >
+          {waitingCard}
+        </RequestPanel>
+      ) : (
+        waitingCard(null, null)
+      );
+    if (choosing)
+      return (
+        <RecentAccounts
+          accounts={recent}
+          remembered={account}
+          tried={tried}
+          busy={tools.connectionPending !== null}
+          connecting={tools.connectionPending === 'connect'}
+          error={tools.connectionError}
+          onLogin={(next: RememberedAccount): void => {
+            setTried(next);
+            void tools.connect({
+              name: next.name,
+              serverUrl: next.serverUrl,
+              mode: 'login',
+            });
+          }}
+          onForget={(next: RememberedAccount): void => {
+            void tools.forgetRecent({
+              name: next.name,
+              serverUrl: next.serverUrl,
+            });
+          }}
+          onOther={(): void => {
+            tools.clearConnectionError();
+            setOther(true);
+          }}
+        />
+      );
+    if (formShown)
+      return (
+        <ServerAccessForm
+          remembered
+          name={account?.name ?? ''}
+          serverUrl={account?.serverUrl ?? ''}
+          busy={tools.connectionPending !== null}
+          isConnecting={tools.connectionPending === 'connect'}
+          onConnect={(request: AccountRequest): Promise<void> => {
+            setLoginName(request.mode === 'login' ? request.name : '');
+            return tools.connect(request);
+          }}
+          onModeChange={tools.clearConnectionError}
+          notice={errorAlert}
+          nameRejected={tools.connectionError?.accountNotFound}
+        />
+      );
+    if (loadFailed)
+      return (
+        <Alert variant="destructive">
+          <TriangleAlert />
+          <AlertTitle>로그인 상태를 불러오지 못했습니다</AlertTitle>
+          <AlertDescription>
+            {tools.connectionError?.detail ??
+              '서버에 연결할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.'}
+          </AlertDescription>
+          <AlertActions>
+            <KitButton
+              size="sm"
+              onClick={(): void => {
+                void tools.refresh();
+              }}
+            >
+              <RefreshCw />
+              새로고침
+            </KitButton>
+            {/* 시안 LG-10: 새로고침 옆에 다른 계정으로 로그인 */}
+            <KitButton
+              size="sm"
+              variant="outline"
+              onClick={(): void => {
+                tools.clearConnectionError();
+                setOther(true);
+              }}
+            >
+              다른 계정으로 로그인
+            </KitButton>
+          </AlertActions>
+        </Alert>
+      );
+    return <CheckingLogin account={hint} />;
   }
   return (
     <main className={`wiki-theme ${styles.loginPage}`} data-wiki-theme="light">
@@ -210,134 +334,7 @@ export function WorkspaceLogin({
             )}
           </Alert>
         )}
-        {askRelogin ? null : waiting ? (
-          RequestPanel && !admin ? (
-            <RequestPanel
-              key={
-                tools.connection?.status === 'connected'
-                  ? tools.connection.connectionId
-                  : undefined
-              }
-            >
-              {waitingCard}
-            </RequestPanel>
-          ) : (
-            waitingCard(null, null)
-          )
-        ) : tools.connection && choosing ? (
-          <RecentAccounts
-            accounts={recent}
-            remembered={account}
-            tried={tried}
-            busy={tools.connectionPending !== null}
-            connecting={tools.connectionPending === 'connect'}
-            error={tools.connectionError}
-            onLogin={(next: RememberedAccount): void => {
-              setTried(next);
-              void tools.connect({
-                name: next.name,
-                serverUrl: next.serverUrl,
-                mode: 'login',
-              });
-            }}
-            onForget={(next: RememberedAccount): void => {
-              void tools.forgetRecent({
-                name: next.name,
-                serverUrl: next.serverUrl,
-              });
-            }}
-            onOther={(): void => {
-              tools.clearConnectionError();
-              setOther(true);
-            }}
-          />
-        ) : tools.connection || other ? (
-          <>
-            <ServerAccessForm
-              remembered
-              name={account?.name ?? ''}
-              serverUrl={account?.serverUrl ?? ''}
-              busy={tools.connectionPending !== null}
-              isConnecting={tools.connectionPending === 'connect'}
-              onConnect={(request: AccountRequest): Promise<void> => {
-                setLoginName(request.mode === 'login' ? request.name : '');
-                return tools.connect(request);
-              }}
-              onModeChange={tools.clearConnectionError}
-              notice={errorAlert}
-              nameRejected={
-                tools.connectionError?.title === '로그인하지 못했습니다'
-              }
-            />
-          </>
-        ) : loadFailed ? (
-          <Alert variant="destructive">
-            <TriangleAlert />
-            <AlertTitle>로그인 상태를 불러오지 못했습니다</AlertTitle>
-            <AlertDescription>
-              {tools.connectionError?.detail ??
-                '서버에 연결할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.'}
-            </AlertDescription>
-            <AlertActions>
-              <KitButton
-                size="sm"
-                onClick={(): void => {
-                  void tools.refresh();
-                }}
-              >
-                <RefreshCw />
-                새로고침
-              </KitButton>
-              {/* 시안 LG-10: 새로고침 옆에 다른 계정으로 로그인 */}
-              <KitButton
-                size="sm"
-                variant="outline"
-                onClick={(): void => {
-                  tools.clearConnectionError();
-                  setOther(true);
-                }}
-              >
-                다른 계정으로 로그인
-              </KitButton>
-            </AlertActions>
-          </Alert>
-        ) : (
-          // 시안 LG-09: 회색 칸 안의 돌아가는 표시와 한 줄 안내입니다.
-          <div
-            role={tools.connectionPending !== null ? 'status' : undefined}
-            className="flex items-center gap-3 rounded-lg border bg-muted/40 p-3 text-sm"
-          >
-            {tools.connectionPending !== null ? (
-              <Loader2
-                aria-hidden="true"
-                className="size-4 shrink-0 animate-spin text-primary"
-              />
-            ) : (
-              <TriangleAlert
-                aria-hidden="true"
-                className="size-4 shrink-0 text-destructive"
-              />
-            )}
-            {tools.connectionPending !== null ? (
-              // 시안 LG-09: 안내 아래에 확인 중인 계정 · 서버를 한 줄로 보입니다.
-              <span className="grid min-w-0 gap-0.5">
-                <span>저장한 로그인 상태를 확인하고 있습니다</span>
-                {checkingAccount && (
-                  <span className="truncate text-xs text-muted-foreground">
-                    {[
-                      checkingAccount.name,
-                      serverHost(checkingAccount.serverUrl),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                )}
-              </span>
-            ) : (
-              '로그인 상태를 불러오지 못했습니다.'
-            )}
-          </div>
-        )}
+        {body()}
         {/* 시안 CardFooter: 내용과 바닥글 사이 24 */}
         <div className="mt-6 flex flex-wrap items-center gap-3">
           {waiting || askRelogin || !tools.connection ? null : (

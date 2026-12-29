@@ -1,10 +1,9 @@
 import {
-  matchesAccess,
   selectedMembership,
   serverScopeSchema,
 } from '@contracts/access.contract';
 import { requestServer } from './serverFetch';
-import { matchesExpectedScope } from './readApi';
+import { apiFailure, matchesExpectedScope } from './readApi';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { analysisProposalRequestSchema } from '@contracts/analysisProposals.contract';
@@ -13,23 +12,20 @@ import type {
   AnalysisProposalResult,
   ProposalRecovery,
 } from '@contracts/analysisProposals.contract';
-import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import {
   MAX_REQUEST_BYTES,
+  matchesSelection,
   readWorkspaceJsonBody,
+  workspaceEnvelopeSchema,
   workspaceResponseFailure,
+  workspaceUrl,
 } from './WorkspaceApiService';
 
-const envelope = z.object({
-  data: knowledgeValueSchema,
-  meta: z.object({ trace_id: z.string().regex(/^[a-f0-9]{32}$/) }),
-});
 const executionRejection = z.object({
   error: z.object({ code: z.literal('proposal_state_changed') }),
-  meta: envelope.shape.meta,
+  meta: workspaceEnvelopeSchema.shape.meta,
 });
-const accessSchema = serverScopeSchema;
 
 /** 요청의 작업 이름으로만 고정 HTTP 경로를 만듭니다. */
 function proposalRoute(request: AnalysisProposalRequest): {
@@ -161,13 +157,10 @@ export class AnalysisProposalsApi {
   ): Promise<AnalysisProposalResult> {
     const parsed = analysisProposalRequestSchema.safeParse(value);
     if (!parsed.success)
-      return {
-        ok: false,
-        error: {
-          code: 'invalid_request',
-          message: '추출 결과 요청과 기준 판본을 확인해 주세요.',
-        },
-      };
+      return apiFailure(
+        'invalid_request',
+        '추출 결과 요청과 기준 판본을 확인해 주세요.',
+      );
     const request = parsed.data;
     const route = proposalRoute(request);
     const mutation = route.permission !== null;
@@ -177,14 +170,10 @@ export class AnalysisProposalsApi {
     if ('ok' in context) return context;
     const expected = request.expectedScope;
     if (!matchesExpectedScope(expected, context))
-      return {
-        ok: false,
-        error: {
-          code: 'scope_changed',
-          message:
-            '작업 공간 또는 조회 설정이 바뀌었습니다. 이전 초안은 원래 범위에 보존합니다.',
-        },
-      };
+      return apiFailure(
+        'scope_changed',
+        '작업 공간 또는 조회 설정이 바뀌었습니다. 이전 초안은 원래 범위에 보존합니다.',
+      );
     const selected = selectedMembership(
       context.active.workspaces,
       context.selection,
@@ -201,18 +190,13 @@ export class AnalysisProposalsApi {
         request.input.action === 'keep' &&
         !permissions.includes('ontology_write'))
     )
-      return {
-        ok: false,
-        error: {
-          code: 'forbidden',
-          message: '현재 범위에서 이 작업을 실행할 권한이 없습니다.',
-          status: 403,
-        },
-      };
+      return apiFailure(
+        'forbidden',
+        '현재 범위에서 이 작업을 실행할 권한이 없습니다.',
+        403,
+      );
     const recovery = proposalRecovery(request, context);
-    const url = new URL(
-      `${context.active.serverUrl}tenants/${encodeURIComponent(context.selection.tenant)}/${route.path}`,
-    );
+    const url = workspaceUrl(context, route.path);
     const input: Record<string, unknown> = { ...request.input };
     delete input.proposal_id;
     delete input.execution_id;
@@ -222,13 +206,10 @@ export class AnalysisProposalsApi {
       input.profile = context.selection.profile;
     const body = route.method === 'GET' ? undefined : JSON.stringify(input);
     if (body && Buffer.byteLength(body, 'utf8') > MAX_REQUEST_BYTES)
-      return {
-        ok: false,
-        error: {
-          code: 'request_too_large',
-          message: '요청이 8 MiB 전송 한도를 초과했습니다.',
-        },
-      };
+      return apiFailure(
+        'request_too_large',
+        '요청이 8 MiB 전송 한도를 초과했습니다.',
+      );
     if (route.method === 'GET')
       url.searchParams.set('profile', context.selection.profile);
     const controller = new AbortController();
@@ -253,13 +234,10 @@ export class AnalysisProposalsApi {
         if (!failed)
           return mutation
             ? unknownOutcome(recovery)
-            : {
-                ok: false,
-                error: {
-                  code: 'scope_changed',
-                  message: '조회 중 범위가 변경되어 결과를 숨겼습니다.',
-                },
-              };
+            : apiFailure(
+                'scope_changed',
+                '조회 중 범위가 변경되어 결과를 숨겼습니다.',
+              );
         // 실행 접수 전 판본 거절만 일반 충돌과 구분합니다.
         const rejected =
           request.operation === 'execution-create' &&
@@ -274,37 +252,30 @@ export class AnalysisProposalsApi {
           },
         };
       }
-      const result = envelope.parse(await readWorkspaceJsonBody(response));
-      const access = accessSchema.parse(result.data.access);
+      const result = workspaceEnvelopeSchema.parse(
+        await readWorkspaceJsonBody(response),
+      );
+      const access = serverScopeSchema.parse(result.data.access);
       if (
         !this.#connection.isAnalysisCurrent(context) ||
-        !matchesAccess(access, expected) ||
-        access.domain !== selected.profile.domain ||
-        access.viewpoint !== selected.profile.viewpoint
+        !matchesSelection(access, expected, selected.profile)
       ) {
         this.#connection.invalidateApiScope('scope_changed');
         return mutation
           ? unknownOutcome(recovery)
-          : {
-              ok: false,
-              error: {
-                code: 'scope_changed',
-                message: '현재 권한 범위와 응답이 달라 결과를 숨겼습니다.',
-              },
-            };
+          : apiFailure(
+              'scope_changed',
+              '현재 권한 범위와 응답이 달라 결과를 숨겼습니다.',
+            );
       }
       return { ok: true, data: result.data, traceId: result.meta.trace_id };
     } catch {
       return mutation
         ? unknownOutcome(recovery)
-        : {
-            ok: false,
-            error: {
-              code: 'read_failed',
-              message:
-                '응답을 확인할 수 없습니다. 이전 초안과 근거는 유지합니다.',
-            },
-          };
+        : apiFailure(
+            'read_failed',
+            '응답을 확인할 수 없습니다. 이전 초안과 근거는 유지합니다.',
+          );
     } finally {
       this.#requests.delete(controller);
     }

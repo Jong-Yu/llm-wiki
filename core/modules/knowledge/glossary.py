@@ -5,7 +5,6 @@
 """
 
 from bisect import bisect_right
-from collections import defaultdict
 from copy import deepcopy
 import re
 
@@ -14,7 +13,7 @@ from core.modules.documents.listing import CatalogChangedError
 from core.modules.reviews.values import _identity
 from .ontology_exploration import _ref
 from .schema import ConceptValidationError, documents, text, token
-from .values import _claim_origin, _display_collection
+from .values import _claim_origin, _effective_claims
 
 
 MAX_PASSAGE_CHARACTERS = 4000
@@ -91,8 +90,6 @@ def _source_passage(entry, entity):
 def _claim(owner, entry, claim, collection, value):
     origin = _claim_origin(claim)
     provenance = owner._claim_provenance(entry, claim)
-    if claim.get("authored_event_id"):
-        provenance["authored_event_id"] = claim["authored_event_id"]
     if origin == "policy":
         provenance["policy_scope"] = {key: owner.actor[key] for key in ("domain", "viewpoint")}
     return {"claim_id": claim["claim_id"], "collection": collection,
@@ -119,11 +116,7 @@ def glossary(owner, document, entity_id, expected_state_revision, *, limit=10):
         if entity is None:
             raise ConceptValidationError("The selected ontology entity is unavailable; select a current entity")
         passage, passage_status = _source_passage(entry, entity)
-        claims = defaultdict(list)
-        for claim in entry["claims"]:
-            value = claim.get("reviewed_value")
-            if value is not None and claim["decision"] not in {"reject", "defer"}:
-                claims[(_display_collection(claim), canonical_json_hash(value))].append(claim)
+        claims = _effective_claims(entry)
         selected = {"attributes": [], "relations": []}
         totals = {"attributes": 0, "relations": 0}
         for collection in ("attributes", "relations", "relation_candidates"):

@@ -58,6 +58,11 @@ type OntologyWorkspaceView = {
   policy: boolean;
 };
 
+/** 한 문서를 고르지 않고도 여는 작업입니다. 대상 문서를 골라도 읽는 범위를 그 문서로 좁히지 않습니다. */
+export function isMultiDocumentTask(view: string | null): boolean {
+  return view === 'relation-new' || view === 'reviews' || view === 'cleanup';
+}
+
 /** 주소의 선택과 작업 종류를 같은 규칙으로 읽고 초안의 고정 식별자를 만듭니다. */
 export function ontologyWorkspaceRoute(
   search: URLSearchParams,
@@ -132,22 +137,38 @@ function reviewDocument(knowledge: DocumentKnowledge): OntologyReviewDocument {
   };
 }
 
+type OntologyScopeView = Pick<
+  OntologyWorkspaceView,
+  'documents' | 'graph' | 'reviewDocuments'
+>;
+
+/** 읽은 문서와 범위로만 정해지는 그래프와 검토 행입니다. 만드는 비용이 커서 자료가 바뀔 때만 부릅니다. */
+export function ontologyScopeView(
+  snapshot: OntologySnapshot | null,
+  scopeDocument: string | null,
+): OntologyScopeView {
+  const documents = (snapshot?.documents ?? []).filter(
+    (item: DocumentKnowledge): boolean =>
+      !scopeDocument || item.document === scopeDocument,
+  );
+  return {
+    documents,
+    graph: buildOntologyGraph(documents),
+    reviewDocuments: documents.map(reviewDocument),
+  };
+}
+
 /** 문서 범위·대상·지도 초점과 검토 행을 파생하며 화면 상태나 서버 자료는 변경하지 않습니다. */
 export function ontologyWorkspaceView(
   snapshot: OntologySnapshot | null,
+  { documents, graph, reviewDocuments }: OntologyScopeView,
   route: OntologyWorkspaceRoute,
   query: string,
 ): OntologyWorkspaceView {
-  const documents = (snapshot?.documents ?? []).filter(
-    (item: DocumentKnowledge): boolean =>
-      !route.scopeDocument || item.document === route.scopeDocument,
-  );
-  const graph = buildOntologyGraph(documents);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const concepts = graph.concepts.filter((concept: MapConcept): boolean =>
     concept.entity.label.toLocaleLowerCase().includes(normalizedQuery),
   );
-  const reviewDocuments = documents.map(reviewDocument);
   const target = reviewDocuments.find(
     (item: OntologyReviewDocument): boolean =>
       item.knowledge.document === route.targetDocument,

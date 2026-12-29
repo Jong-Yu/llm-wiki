@@ -19,13 +19,13 @@ import type {
   KnowledgeComparisonLocal,
 } from '@contracts/knowledgeComparisons.contract';
 import type { RecoveryEntry } from '@contracts/recovery.contract';
+import { cliScopeArguments } from './cliScope';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import { apiFailure, readScopedApiJson, matchesExpectedScope } from './readApi';
 import type { ApiFailure, ReadApiResult } from './readApi';
 import { aiArguments, personalAi } from './personalAi';
 import type { PersonalAi } from './personalAi';
 import {
-  assertPersonalRuntime,
   createPrivateExecution,
   spawnPersonalProcess,
   personalRuntimePaths,
@@ -127,7 +127,7 @@ export class KnowledgeComparisonService {
   #running = new Map<string, Running>();
   #local = new Map<string, KnowledgeComparisonLocal>();
   #starts = new ExecutionStarts();
-  #sessionOwners = new Map<string, string>();
+  #busySessions = new Set<string>();
   #requests = new Set<AbortController>();
   #epoch = 0;
   constructor(
@@ -432,12 +432,12 @@ export class KnowledgeComparisonService {
         request.expectedScope,
         detail.data.comparison.record.data.session_id,
       ]);
-      if (this.#sessionOwners.has(sessionKey))
+      if (this.#busySessions.has(sessionKey))
         return apiFailure(
           'comparison_busy',
           '같은 AI 세션의 다른 대조가 진행 중입니다.',
         );
-      this.#sessionOwners.set(sessionKey, key);
+      this.#busySessions.add(sessionKey);
       reservedSession = sessionKey;
       const runtime = await this.#runtime();
       if (
@@ -448,7 +448,6 @@ export class KnowledgeComparisonService {
           'comparison_provider_mismatch',
           '이 대조를 시작한 AI 제공자와 현재 실행 설정이 다릅니다. 원래 제공자를 선택해 주세요.',
         );
-      await assertPersonalRuntime(runtime);
       await this.#spawn(
         context,
         request,
@@ -466,7 +465,7 @@ export class KnowledgeComparisonService {
       );
     } finally {
       if (!spawned && reservedSession !== null)
-        this.#sessionOwners.delete(reservedSession);
+        this.#busySessions.delete(reservedSession);
       finish();
     }
   }
@@ -656,12 +655,7 @@ export class KnowledgeComparisonService {
         '-B',
         '-m',
         'tools.comparison_cli',
-        '--server',
-        context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-        '--tenant',
-        context.selection.tenant,
-        '--profile',
-        context.selection.profile,
+        ...cliScopeArguments(context),
         '--comparison-id',
         request.comparisonId,
         '--request-id',
@@ -722,7 +716,7 @@ export class KnowledgeComparisonService {
       },
       onFinished: (): void => {
         if (this.#running.get(key) === running) this.#running.delete(key);
-        this.#sessionOwners.delete(sessionKey);
+        this.#busySessions.delete(sessionKey);
       },
     });
     this.#running.set(key, running);

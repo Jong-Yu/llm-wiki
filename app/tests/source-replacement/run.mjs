@@ -2,8 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import { stopProcess, waitForReady } from '../testRuntime.mjs';
+import { buildCheck, stopProcess, waitForReady } from '../testRuntime.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const project = resolve(appRoot, '..');
@@ -57,27 +56,10 @@ WikiStore(s/'data/sdv-platform').save('교체-문서.md', '기존 위키 보존'
     ],
     { cwd: project, env: { ...process.env, PYTHONPATH: project } },
   );
-  await build({
-    configFile: false,
-    root: appRoot,
-    logLevel: 'error',
-    resolve: {
-      alias: {
-        '@main': join(appRoot, 'src/main'),
-        '@contracts': join(appRoot, 'src/shared/contracts'),
-        '@renderer': join(appRoot, 'src/renderer'),
-      },
-    },
-    ssr: { noExternal: true, external: ['electron'] },
-    build: {
-      ssr: join(appRoot, 'tests/source-replacement/verify.ts'),
-      outDir: temporary,
-      emptyOutDir: false,
-      rolldownOptions: {
-        external: ['electron'],
-        output: { entryFileNames: 'verify.mjs' },
-      },
-    },
+  await buildCheck({
+    appRoot,
+    entry: 'tests/source-replacement/verify.ts',
+    outDir: temporary,
   });
   const child = spawn(process.execPath, [join(temporary, 'verify.mjs')], {
     cwd: appRoot,

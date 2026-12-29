@@ -27,7 +27,7 @@ from core.client.ai.part_workflow import run as run_parts
 from core.client.ai.segmented_input import needs_parts, part_characters_for
 from core.client.ai.timings import StageTimings
 from core.client.inputs import receive_input, load_input
-from core.client.transport import AnalysisClientError, tool_call, client_error_code
+from core.client.transport import AnalysisClientError, client_error_code, connection_options, tool_call
 from core.client.supervision import supervise
 from core.client.proposal_records import (MAX_PROPOSAL_RESPONSE_BYTES, PROTOCOL, CandidatePreview,
                                          checked_result, record, read_record, result_reference)
@@ -126,7 +126,7 @@ class ProposalExecution:
             raise AnalysisClientError("proposal_execution_mismatch")
         return value
 
-    async def current(self, *, exact_job=True):
+    async def current(self):
         self.check_cancel()
         access = await _call(self.http, "GET", self.base + "/api/v1/access-context")
         membership = access.get("memberships", {}).get(self.tenant, {})
@@ -142,9 +142,8 @@ class ProposalExecution:
         job = value["job"]
         if self.run_id and (job["run_id"] != self.run_id or job["state"] != "claimed" or job["lease_status"] != "active"):
             raise AnalysisClientError("proposal_lease_lost")
-        if exact_job and self.job_revision is not None and job["job_revision"] != self.job_revision:
+        if self.job_revision is not None and job["job_revision"] != self.job_revision:
             raise AnalysisClientError("proposal_job_changed")
-        return value
 
     async def guarded(self, operation, lease):
         async def monitor():
@@ -412,7 +411,7 @@ class ProposalExecution:
                     return await self.resume_run(adapter, job)
                 if self.execution["state"] != "ready":
                     raise AnalysisClientError("proposal_new_execution_required")
-                await self.current(exact_job=False)
+                await self.current()
                 self.preflight = await adapter.preflight()
                 self.check_cancel()
                 claimed = await tool_call(client, "analysis_job_claim", {"tenant": self.tenant, "job_id": self.job_id,
@@ -492,9 +491,6 @@ class ProposalExecution:
                 record(self.directory, "fixed.json", self.fixed)
             document = self.proposal["basis"]["target_document"]
             sentence = self.execution.get("sentence_target")
-            if sentence is not None and self.semantic_check:
-                # 기존 의미 검사에는 전체 문서가 필요하므로 문장 요청에 이어 실행할 수 없다.
-                raise AnalysisClientError("proposal_sentence_scope_invalid")
             try:
                 assembled = assemble_input(self.fixed, self.directory, stage="extract_ontology", target_document=document,
                     sentence_target=sentence, sentence_sha256=self.execution.get("sentence_sha256"))
@@ -626,8 +622,7 @@ async def run_proposal(*, base_url, tenant, token, work_dir, proposal_id, profil
             raise AnalysisClientError("proposal_resume_missing")
     else:
         directory = private_directory(root / ("proposal-" + uuid4().hex), exist_ok=False)
-    async with httpx2.AsyncClient(base_url=base + "/", headers={"Authorization": "Bearer " + token},
-            timeout=15, trust_env=False, follow_redirects=False) as http:
+    async with httpx2.AsyncClient(**connection_options(base, token)) as http:
         runner = ProposalExecution(http, base=base, tenant=tenant, proposal_id=proposal_id, profile=profile,
             directory=directory, on_event=on_event, cancel_event=cancel_event, part_cache=part_cache)
         return await runner.execute(adapter=adapter, execution_id=execution_id, request_id=request_id,

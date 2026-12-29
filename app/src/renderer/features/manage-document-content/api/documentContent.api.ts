@@ -1,16 +1,19 @@
+import { pickScope } from '@contracts/access.contract';
 import { historySchema, historicalSchema } from '@renderer/domains/documents';
 import { editReason } from '../model/versionChange';
 import { knowledgeGateway } from '@renderer/platform/knowledge';
 import { notifyReadChange } from '@renderer/shared/lib/readQueries';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { z } from 'zod';
-import type { DocumentContent } from '@contracts/documents.contract';
+import type {
+  DocumentContent,
+  GraphStatus,
+} from '@contracts/documents.contract';
 import { isDocumentPath } from '@contracts/documents.contract';
 import type { ConnectionSnapshot } from '@contracts/connection.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { documentsGateway } from '@renderer/platform/documents';
 import { workspaceGateway } from '@renderer/platform/workspace';
-import type { WorkspaceScope } from '@contracts/workspace.contract';
 
 export type ContentFailure = {
   code: string;
@@ -44,15 +47,8 @@ export type ContentSession = {
   canExtract: boolean;
 };
 
-/** 공개 쓰기 계약에는 권한 기준 네 필드만 전달합니다. */
-function contentScope(current: DocumentContent): WorkspaceScope {
-  const { userId, tenant, profileId, accessRevision, policyRevision } =
-    current.access;
-  return { userId, tenant, profileId, accessRevision, policyRevision };
-}
-
 /** 응답과 현재 인증 선택이 같아야 본문과 후속 작업을 공개합니다. */
-function matches(
+export function matchesContentScope(
   snapshot: ConnectionSnapshot,
   current: DocumentContent,
 ): boolean {
@@ -82,7 +78,7 @@ export async function verifyContentScope(
 ): Promise<boolean> {
   try {
     const result = await connectionGateway.getState();
-    return result.ok && matches(result.data, current);
+    return result.ok && matchesContentScope(result.data, current);
   } catch {
     return false;
   }
@@ -111,7 +107,8 @@ export async function readDocumentContent(
           message: '서버와 작업 공간을 먼저 연결해 주세요.',
         },
       };
-    if (expected && !matches(before.data, expected)) return changedScope();
+    if (expected && !matchesContentScope(before.data, expected))
+      return changedScope();
     const result = await documentsGateway.content({
       connectionId: before.data.connectionId,
       document: path,
@@ -120,8 +117,8 @@ export async function readDocumentContent(
     const after = await connectionGateway.getState();
     if (
       !after.ok ||
-      !matches(before.data, result.data) ||
-      !matches(after.data, result.data) ||
+      !matchesContentScope(before.data, result.data) ||
+      !matchesContentScope(after.data, result.data) ||
       result.data.document !== path
     )
       return changedScope();
@@ -167,7 +164,7 @@ export async function saveDocumentContent(
     const reason = editReason(base.content, content);
     const result = await workspaceGateway.execute({
       connectionId: base.connectionId,
-      expectedScope: contentScope(base),
+      expectedScope: pickScope(base.access),
       operation: 'saveDocument',
       input: {
         document: base.document,
@@ -213,7 +210,7 @@ export async function restoreDocumentVersion(
     if (!(await verifyContentScope(current))) return changedScope();
     const result = await workspaceGateway.execute({
       connectionId: current.connectionId,
-      expectedScope: contentScope(current),
+      expectedScope: pickScope(current.access),
       operation: 'restoreDocument',
       input: {
         document: current.document,
@@ -254,7 +251,7 @@ export async function readDocumentHistory(
     if (!(await verifyContentScope(current))) return changedScope();
     const result = await workspaceGateway.execute({
       connectionId: current.connectionId,
-      expectedScope: contentScope(current),
+      expectedScope: pickScope(current.access),
       operation: 'documentVersions',
       input: { document: current.document, limit: 20, cursor },
     });
@@ -283,7 +280,7 @@ export async function readHistoricalContent(
     if (!(await verifyContentScope(current))) return changedScope();
     const result = await workspaceGateway.execute({
       connectionId: current.connectionId,
-      expectedScope: contentScope(current),
+      expectedScope: pickScope(current.access),
       operation: 'documentVersion',
       input: { document: current.document, history_id: historyId },
     });
@@ -308,7 +305,7 @@ export async function readHistoricalContent(
   }
 }
 
-export type DocumentRelationStatus = 'ready' | 'stale' | 'missing' | 'unknown';
+export type DocumentRelationStatus = GraphStatus;
 /** 관계 탭 한 줄입니다. 판단은 서버의 검토 결정(accept·edit·reject·defer·unreviewed)이나 연결 후보입니다. */
 export type DocumentRelationRow = {
   key: string;

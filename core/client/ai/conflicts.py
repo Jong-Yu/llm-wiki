@@ -11,6 +11,7 @@ import re
 
 from core.client.transport import AnalysisClientError
 from core.modules.ontology import constants
+from .contracts import can_skip
 from .candidate_recheck import MAX_SOURCE_CHARACTERS, retarget
 from .part_links import _DATA, _REASON, _TEXT, _object
 
@@ -150,7 +151,7 @@ async def find(graph, *, source, call):
             value = await call("conflicts-again", text, SCHEMA)
     except AnalysisClientError as error:
         # AI의 답을 못 받은 경우만 건너뛴다. 권한·사용권·취소·판본 변경·사용 한도는 그대로 멈춘다.
-        if not error.code.startswith("ai_") or error.code in {"ai_cancelled", "ai_rate_limited"}:
+        if not can_skip(error):
             raise
         return {}, ["문서에 서로 다르게 적힌 관계가 있는지 살피는 일을 끝내지 못했다."]
     return accept(value, graph["relations"], source), []

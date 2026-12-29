@@ -8,7 +8,6 @@ import type {
 } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import {
-  DownloadIcon,
   FileTextIcon,
   ChevronRightIcon,
   FilesIcon,
@@ -21,13 +20,6 @@ import {
   WifiOffIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type {
-  ConnectionResult,
-  ConnectionSnapshot,
-} from '@contracts/connection.contract';
-import { connectionGateway } from '@renderer/platform/connection';
-import { installUpdate, readUpdateStatus } from '@renderer/platform/update';
-import type { UpdateStatus } from '@contracts/update.contract';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
@@ -54,11 +46,9 @@ import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { WorkspacePicker } from './WorkspacePicker';
 import { HelpMenu } from './HelpMenu';
 import { AiStatusMenu } from './AiStatusMenu';
-import {
-  workspaceBreadcrumb,
-  workspaceParentLocation,
-  workspacePageKey,
-} from './workspaceNavigation';
+import { UpdateButton } from './UpdateButton';
+import { useConnectionDisplay } from './useConnectionDisplay';
+import { workspaceBreadcrumb, workspacePageKey } from './workspaceNavigation';
 import type { WorkspaceCrumb } from './workspaceNavigation';
 
 type AppShellProps = { children: ReactNode };
@@ -68,15 +58,8 @@ type NavigationItem = {
   icon: LucideIcon;
   routes: readonly string[];
 };
-type ConnectionDisplay =
-  | { status: 'loading' }
-  | { status: 'ready'; snapshot: ConnectionSnapshot; checking?: boolean }
-  | { status: 'error' };
-
 /**
- * 개선 시안의 주 메뉴 5개입니다(도움말·설정을 더해 7개). 검토함·알림은 '할 일'로,
- * AI 세션·휴지통은 '문서' 아래로 모였습니다. 새 할 일 화면(작업 1)과 문서 탭(작업 3)이
- * 생기기 전까지는 기존 화면을 머리줄의 구간 탭으로 오갑니다.
+ * 주 메뉴 5개입니다(도움말·설정을 더해 7개). 소식은 '할 일'로, AI 세션·등록 진행은 '문서' 아래로 모였습니다.
  */
 const navigation: readonly NavigationItem[] = [
   {
@@ -162,75 +145,8 @@ const splitPanelRoutes: readonly string[] = ['/ontology'];
 /** 서버가 끊겨도 작성 중인 입력이 남는 화면입니다. 끊김 상자는 여기서만 보입니다. 채팅은 입력칸 위에서 직접 알립니다. */
 const inputRoutes: readonly string[] = ['/register', '/document', '/templates'];
 
-/** 공개 연결 상태만 관찰하며 화면의 권한·자료 조회는 각 feature에 맡깁니다. */
-function useConnectionDisplay(path: string): ConnectionDisplay {
-  const [display, setDisplay] = useState<ConnectionDisplay>({
-    status: 'loading',
-  });
-  const unreachable =
-    display.status === 'ready' &&
-    display.snapshot.status === 'connected' &&
-    display.snapshot.serverUnreachable === true;
-  useEffect((): (() => void) => {
-    let active = true;
-    let pending = false;
-
-    /** 중복 요청과 이전 경로의 늦은 응답이 현재 연결 표시를 덮지 않게 합니다. */
-    const refresh = (): void => {
-      if (!active || pending || document.visibilityState === 'hidden') return;
-      pending = true;
-      // 잠깐의 새로고침은 상태줄을 깜빡이지 않고, 응답이 늦으면 기존 선택을 유지한 채 확인 중을 표시합니다.
-      const delayed = window.setTimeout((): void => {
-        if (active && pending)
-          setDisplay((prior: ConnectionDisplay): ConnectionDisplay =>
-            prior.status === 'ready'
-              ? { ...prior, checking: true }
-              : { status: 'loading' },
-          );
-      }, 250);
-      void connectionGateway
-        .getState()
-        .then(
-          (result: ConnectionResult): void => {
-            if (active)
-              setDisplay(
-                result.ok
-                  ? { status: 'ready', snapshot: result.data }
-                  : { status: 'error' },
-              );
-          },
-          (): void => {
-            if (active) setDisplay({ status: 'error' });
-          },
-        )
-        .finally((): void => {
-          window.clearTimeout(delayed);
-          pending = false;
-        });
-    };
-
-    refresh();
-    // getState는 네트워크 요청 없이 main의 공개 snapshot을 읽습니다.
-    // 실제 권한 재확인은 각 feature의 자료 요청이 담당합니다.
-    // 끊김 표시는 직접 확인합니다. 연결 변경을 알리면 같은 권한에서도 작성 중인 폼이 초기화됩니다.
-    const poll = unreachable ? window.setInterval(refresh, 8000) : undefined;
-    window.addEventListener('focus', refresh);
-    window.addEventListener('wiki-connection-changed', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return (): void => {
-      active = false;
-      window.clearInterval(poll);
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('wiki-connection-changed', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [path, unreachable]);
-
-  return display;
-}
-
-/** Header 오른쪽 버튼 자리 요소를 만듭니다. */
-function createActionsNode(className: string): HTMLDivElement {
+/** Header의 제목·버튼 자리 요소를 만듭니다. */
+function createSlotNode(className: string): HTMLDivElement {
   const node = document.createElement('div');
   node.className = className;
   return node;
@@ -239,6 +155,55 @@ function createActionsNode(className: string): HTMLDivElement {
 function setActionsOpenFlag(node: HTMLDivElement, open: boolean): void {
   node.dataset.open = String(open);
 }
+type BreadcrumbProps = {
+  crumbs: readonly WorkspaceCrumb[];
+  /** 본문에 큰 제목이 있으면 마지막 단계는 일반 글자입니다. */
+  bodyTitled: boolean;
+  onNavigate: () => void;
+};
+
+/** 머리글의 위치 경로입니다. 마지막 단계가 현재 화면입니다. */
+function Breadcrumb({
+  crumbs,
+  bodyTitled,
+  onNavigate,
+}: BreadcrumbProps): JSX.Element | null {
+  if (crumbs.length === 0) return null;
+  return (
+    <nav className={styles.breadcrumb} aria-label="현재 위치">
+      <ol>
+        {crumbs.map((crumb: WorkspaceCrumb, index: number): JSX.Element => {
+          const last = index === crumbs.length - 1;
+          return (
+            <li key={`${index}:${crumb.label}`}>
+              {index > 0 && (
+                <span className={styles.crumbSeparator} aria-hidden="true">
+                  <ChevronRightIcon size={14} />
+                </span>
+              )}
+              {crumb.to && !last ? (
+                <Link to={crumb.to} onClick={onNavigate}>
+                  {crumb.label}
+                </Link>
+              ) : last && bodyTitled ? (
+                <span className={styles.crumbCurrent} aria-current="page">
+                  {crumb.label}
+                </span>
+              ) : last ? (
+                <h1 className={styles.crumbCurrent} aria-current="page">
+                  {crumb.label}
+                </h1>
+              ) : (
+                <span>{crumb.label}</span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
 /** 새 화면의 탐색·테마·현재 연결 표시만 조립하는 공통 앱 프레임입니다. */
 export function AppShell({ children }: AppShellProps): JSX.Element {
   const location = useLocation();
@@ -278,13 +243,11 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   // 화면이 Header 오른쪽에 놓는 버튼의 자리와, 좁은 폭에서 그 버튼을 접는 메뉴 상태입니다.
   // 첫 그림부터 쓸 수 있도록 자리 요소를 미리 만들고, Header가 그려질 때 붙입니다.
   const [actionsNode] = useState<HTMLDivElement>((): HTMLDivElement =>
-    createActionsNode(styles.topbarActions),
+    createSlotNode(styles.topbarActions),
   );
-  const [titleNode] = useState<HTMLDivElement>((): HTMLDivElement => {
-    const node = document.createElement('div');
-    node.className = styles.topbarTitle ?? '';
-    return node;
-  });
+  const [titleNode] = useState<HTMLDivElement>((): HTMLDivElement =>
+    createSlotNode(styles.topbarTitle),
+  );
   const [actionsOpen, setActionsOpen] = useState(false);
   useEffect((): (() => void) => {
     setActionsOpenFlag(actionsNode, actionsOpen);
@@ -357,26 +320,6 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   }, [sidebarOpen]);
   // 접힌 사이드바에 마우스·키보드 초점이 닿으면 본문을 밀지 않는 임시 오버레이로 펼칩니다.
   const [hoverRequested, setHoverRequested] = useState<boolean>(false);
-  const [update, setUpdate] = useState<UpdateStatus>({ state: 'idle' });
-  const [installing, setInstalling] = useState<boolean>(false);
-  // 내려받기가 끝나면 설정 위에 업데이트 항목을 보여 주기 위해 주기적으로 상태를 읽습니다.
-  useEffect((): (() => void) => {
-    let active = true;
-    const refresh = (): void => {
-      void readUpdateStatus()
-        .then((next: UpdateStatus): void => {
-          if (active) setUpdate(next);
-        })
-        // 업데이트 표시는 보조 정보입니다. 다음 주기에 다시 읽습니다.
-        .catch((): void => undefined);
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 30_000);
-    return (): void => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, []);
   // 고정으로 펼친 상태에서는 임시 펼침을 쓰지 않습니다.
   const hoverOpen = hoverRequested && !sidebarOpen;
   const hoverTimer = useRef<number | null>(null);
@@ -482,10 +425,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
       void navigate(returnTo);
       return;
     }
-    void navigate(
-      parentCrumb?.to ??
-        workspaceParentLocation(location.pathname, location.search),
-    );
+    void navigate(parentCrumb?.to ?? '/documents');
   };
 
   return (
@@ -696,50 +636,11 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
               {canGoUp && backLabel && (
                 <span className={styles.backSeparator} aria-hidden="true" />
               )}
-              {visibleCrumbs.length > 0 && (
-                <nav className={styles.breadcrumb} aria-label="현재 위치">
-                  <ol>
-                    {visibleCrumbs.map(
-                      (crumb: WorkspaceCrumb, index: number): JSX.Element => {
-                        const last = index === visibleCrumbs.length - 1;
-                        return (
-                          <li key={`${index}:${crumb.label}`}>
-                            {index > 0 && (
-                              <span
-                                className={styles.crumbSeparator}
-                                aria-hidden="true"
-                              >
-                                <ChevronRightIcon size={14} />
-                              </span>
-                            )}
-                            {crumb.to && !last ? (
-                              <Link to={crumb.to} onClick={openDestination}>
-                                {crumb.label}
-                              </Link>
-                            ) : last && bodyTitled ? (
-                              <span
-                                className={styles.crumbCurrent}
-                                aria-current="page"
-                              >
-                                {crumb.label}
-                              </span>
-                            ) : last ? (
-                              <h1
-                                className={styles.crumbCurrent}
-                                aria-current="page"
-                              >
-                                {crumb.label}
-                              </h1>
-                            ) : (
-                              <span>{crumb.label}</span>
-                            )}
-                          </li>
-                        );
-                      },
-                    )}
-                  </ol>
-                </nav>
-              )}
+              <Breadcrumb
+                crumbs={visibleCrumbs}
+                bodyTitled={bodyTitled}
+                onNavigate={openDestination}
+              />
               <div
                 className={styles.topbarActionsSlot}
                 hidden={needsWorkspace}
@@ -840,25 +741,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
               <span>{connectionLabel}</span>
             </Link>
             <div className={styles.sessionStatus}>
-              {update.state === 'ready' && (
-                <button
-                  type="button"
-                  data-slot="update-chip"
-                  className="focus-ring inline-flex h-6 items-center gap-1 rounded-full border border-input/60 bg-background px-2 text-xs font-medium text-primary shadow-sm hover:bg-accent disabled:opacity-60"
-                  disabled={installing}
-                  onClick={(): void => {
-                    setInstalling(true);
-                    void installUpdate().catch((): void =>
-                      setInstalling(false),
-                    );
-                  }}
-                >
-                  <DownloadIcon className="size-3" aria-hidden="true" />
-                  {installing
-                    ? '업데이트 중'
-                    : `새 버전 ${update.version ?? ''} · 다시 시작`}
-                </button>
-              )}
+              <UpdateButton />
               <TaskTray
                 key={
                   snapshot?.status === 'connected'

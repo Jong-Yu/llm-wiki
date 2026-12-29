@@ -24,26 +24,14 @@ from core.modules.personal.question_basis import QuestionBasisStore
 from core.modules.personal.template_grounding import source_prefetch_contract
 from core.modules.reviews.store import ReviewStore
 from core.modules.templates.store import TemplateStore
-from core.tests.poc_knowledge import test_question_grounding as grounding_helpers
+from core.tests.poc_knowledge.question_http import QuestionHTTP
 from core.tests.poc_knowledge.test_question_grounding_client import FakeOwner, FakeAdapter, step
 from core.tests.poc_knowledge.test_storage import ENTITIES, RELATIONS
-from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
-class TemplateQuestionSourcesTests(ServerFixture):
-    post = grounding_helpers.QuestionGroundingHTTPTests.post
-    get = grounding_helpers.QuestionGroundingHTTPTests.get
-    conversation = grounding_helpers.QuestionGroundingHTTPTests.conversation
-    start = grounding_helpers.QuestionGroundingHTTPTests.start
-    evidence_payload = grounding_helpers.QuestionGroundingHTTPTests.evidence_payload
-    evidence = grounding_helpers.QuestionGroundingHTTPTests.evidence
-    submit = grounding_helpers.QuestionGroundingHTTPTests.submit
-
+class TemplateQuestionSourcesTests(QuestionHTTP):
     def setUp(self):
         super().setUp()
-        self.scope = self.policy.authorize(self.token, self.tenant, "read")
-        self.store = self.scope.store
-        self.base_url = f"/api/v1/tenants/{self.tenant}"
         self.context = {"documents": [f"source-{i}.md" for i in range(5)], "required_documents": [],
                         "mode": "on_demand", "retrieval_scope": "selected"}
         for index, document in enumerate(self.context["documents"]):
@@ -52,7 +40,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
                 for number in range(1, 40)) + "\n"
             source = self.store.save(document, content, expected_revision=None)
             OntologyStore(self.store).generate(document, source.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
-        saved = TemplateStore(self.scope).save(request_id=uuid4().hex, name="시험 양식", instructions="원문 전체 사용",
+        saved, _ = TemplateStore(self.scope).save(request_id=uuid4().hex, name="시험 양식", instructions="원문 전체 사용",
             filename="form.txt", content=b"Title: {{title}}", before_commit=lambda: None)
         self.template_ref = {key: saved["template"][key] for key in ("id", "revision")}
 
@@ -93,7 +81,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
         with self.assertRaisesRegex(AnalysisClientError, "question_input_mismatch"):
             assemble_question(tampered, execution["active"]["record"])
         identifier = self.final_id(execution)
-        before = grounding_helpers.QuestionGroundingHTTPTests.canonical_source_files(self)
+        before = self.canonical_source_files()
         with TemporaryDirectory() as directory:
             owner = self.owner(directory, execution)
             adapter = FakeAdapter([step("answer", content=f"마지막 조건까지 반영합니다 [[{identifier}]].", evidence_ids=[identifier])])
@@ -129,7 +117,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
         stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")
         self.assertEqual(len(stored["record"]["events"]), 2)
         self.assertEqual(stored["record"]["events"][-1]["content"], answer["content"])
-        self.assertEqual(grounding_helpers.QuestionGroundingHTTPTests.canonical_source_files(self), before)
+        self.assertEqual(self.canonical_source_files(), before)
 
     def test_normal_and_marker_only_questions_keep_six_read_contract(self):
         self.template_ref = None
@@ -155,7 +143,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
     def test_template_overlong_answer_is_rejected_without_truncating_or_saving(self):
         execution = self.start()
         identifier = self.final_id(execution)
-        before = grounding_helpers.QuestionGroundingHTTPTests.canonical_source_files(self)
+        before = self.canonical_source_files()
         content = "가" * 32001 + f" [[{identifier}]]"
         with TemporaryDirectory() as directory:
             owner = self.owner(directory, execution)
@@ -166,7 +154,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
             self.assertEqual(raw["value"]["content"], content)
         stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")
         self.assertEqual([row["role"] for row in stored["record"]["events"]], ["user"])
-        self.assertEqual(grounding_helpers.QuestionGroundingHTTPTests.canonical_source_files(self), before)
+        self.assertEqual(self.canonical_source_files(), before)
 
     def test_model_global_claim_request_uses_frozen_wiki_scope_and_can_save_answer(self):
         execution = self.start()
@@ -300,7 +288,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
         (other_root / "wiki").mkdir(parents=True)
         other_scope = replace(self.scope, tenant="other-tenant", store=WikiStore(other_root))
         foreign = TemplateStore(other_scope).save(request_id=uuid4().hex, name="별도", instructions="",
-            filename="other.txt", content=b"other", before_commit=lambda: None)["template"]
+            filename="other.txt", content=b"other", before_commit=lambda: None)[0]["template"]
         self.post(url, {**raw, "template_ref": {key: foreign[key] for key in ("id", "revision")}}, 404)
         self.assertEqual(self.get(f"/conversations/{conversation['record']['id']}")["record"]["events"], [])
 

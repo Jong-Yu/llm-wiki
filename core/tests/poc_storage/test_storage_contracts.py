@@ -18,7 +18,7 @@ from uuid import uuid4
 from core.api.v1.documents.schemas import DocumentContent, DocumentItem, DocumentPage
 from core.common import storage_layout as layout
 from core.common.json_codec import canonical_json_bytes
-from core.modules.documents.store import WikiStore, RevisionConflictError, DocumentTooLargeError, StorageBusyError
+from core.modules.documents.store import WikiStore, RevisionConflictError, StorageBusyError
 from core.modules.documents.metadata import parse_document, render_document, prepare_edit, DocumentMetadataError
 from core.modules.documents import changes, listing, trash
 from core.modules.documents.history import list_versions, read_version, save_content, restore_version
@@ -27,6 +27,7 @@ from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError, SourceConflictError, SourceLimitError
 from core.modules.sources.validation import request_key
 from core.modules.personal.store import PersonalStore, PersonalCorruptError, PersonalConflictError
+from core.tests.poc_storage.fixtures import canonical_files
 from core.modules.personal import workflow_io
 
 
@@ -56,8 +57,7 @@ class StoreCase(unittest.TestCase):
 
     def snapshot_files(self):
         # 원본·전체 이력의 보존을 비교하며 새로 생성되는 파생 조회 인덱스만 제외한다.
-        return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob('*')
-                if p.is_file() and p.relative_to(self.root).parts[0] != '_index'}
+        return canonical_files(self.root)
 
     def test_path_functions_are_pure_and_reject_traversal(self):
         before = self.snapshot_files()
@@ -390,13 +390,8 @@ class StoreCase(unittest.TestCase):
         archived = [path for path in (self.store.data_dir / '_history').rglob('*') if path.is_file()
                     and path.read_bytes() == first.encode('utf-8')]
         self.assertTrue(archived)
-        self.assertIsNotNone(DocumentTooLargeError)
 
-    def test_size_guard_and_concurrent_compare_and_swap(self):
-        from unittest.mock import patch
-        from core.modules.documents import store as store_module
-        with patch.object(store_module, 'MAX_DOCUMENT_BYTES', 1024), self.assertRaises(DocumentTooLargeError):
-            self.store.save('limited.md', '한' * 400, expected_revision=None)
+    def test_concurrent_compare_and_swap(self):
         a = self.store.save('a.md', 'old', expected_revision=None)
         def save(value):
             try: return self.store.save('a.md', value, expected_revision=a.revision).changed

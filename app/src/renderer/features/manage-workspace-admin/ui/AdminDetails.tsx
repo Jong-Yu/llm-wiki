@@ -20,7 +20,8 @@ import {
   TableHeader,
   TableRow,
 } from '@renderer/shared/ui/kit';
-import { shortTime } from '../model/permissions';
+import { adminUserPath, adminWorkspacePath } from '../model/adminPaths';
+import { displayNames, shortTime } from '../model/permissions';
 import { AdminHistory } from './AdminHistory';
 import {
   PermissionBadges,
@@ -89,7 +90,7 @@ export function WorkspaceDetail({
   const members = overview.users.filter(
     (user: User): boolean => user.memberships[workspace.id] !== undefined,
   );
-  const base = `/admin?workspace=${encodeURIComponent(workspace.id)}`;
+  const base = adminWorkspacePath(workspace.id);
   const addMember = (): void => {
     void navigate(`${base}&member=`);
   };
@@ -174,9 +175,7 @@ export function WorkspaceDetail({
                         user.admin ? <Badge variant="info">관리자</Badge> : null
                       }
                       onOpen={(): void => {
-                        void navigate(
-                          `/admin?user=${encodeURIComponent(user.id)}`,
-                        );
+                        void navigate(adminUserPath(user.id));
                       }}
                     />
                   </TableCell>
@@ -231,8 +230,9 @@ export function UserDetail({
 }: UserDetailProps): JSX.Element {
   const navigate = useNavigate();
   useRouteTitle(adminUserTitleKey(user.id), user.display_name);
-  const base = `/admin?user=${encodeURIComponent(user.id)}`;
+  const base = adminUserPath(user.id);
   const memberships = Object.entries(user.memberships);
+  const names = displayNames(overview.tenants);
   const assign = (): void => {
     void navigate(`${base}&assign=`);
   };
@@ -308,10 +308,7 @@ export function UserDetail({
                   string,
                   User['memberships'][string],
                 ]): JSX.Element => {
-                  const name =
-                    overview.tenants.find(
-                      (item: Workspace): boolean => item.id === id,
-                    )?.display_name ?? id;
+                  const name = names.get(id) ?? id;
                   return (
                     <TableRow key={id}>
                       <TableCell>
@@ -325,9 +322,7 @@ export function UserDetail({
                             ) : null
                           }
                           onOpen={(): void => {
-                            void navigate(
-                              `/admin?workspace=${encodeURIComponent(id)}`,
-                            );
+                            void navigate(adminWorkspacePath(id));
                           }}
                         />
                       </TableCell>

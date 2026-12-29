@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
@@ -78,6 +78,14 @@ function fail(response: ServerResponse, status: number, code: string): void {
   );
 }
 
+/** 업무 결과는 성공·실패 모두 200 JSON으로 보내고 화면이 결과의 ok를 봅니다. */
+function succeed(response: ServerResponse, result: unknown): void {
+  response.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+  });
+  response.end(JSON.stringify(result));
+}
+
 /** 선언 길이를 신뢰하지 않고 실제 읽은 요청 바이트 수를 제한합니다. */
 async function readBytes(
   request: IncomingMessage,
@@ -102,6 +110,44 @@ async function readRequest(request: IncomingMessage): Promise<unknown> {
   const bytes = await readBytes(request, MAX_REQUEST_BYTES);
   const value: unknown = JSON.parse(bytes.toString('utf8'));
   return value;
+}
+
+/** 파일 정보는 헤더로, 내용은 바이너리 본문으로 받아 같은 등록 서비스에 넘깁니다. */
+async function uploadSource(
+  request: IncomingMessage,
+  response: ServerResponse,
+  services: WebServices,
+): Promise<void> {
+  const metadata = request.headers['x-wiki-file-metadata'];
+  if (typeof metadata !== 'string' || metadata.length > 12_000)
+    throw new Error('invalid_request');
+  const decoded: unknown = JSON.parse(decodeURIComponent(metadata));
+  const file = fileMetadataSchema.parse(decoded);
+  const bytes = await readBytes(request, MAX_SOURCE_BYTES);
+  succeed(
+    response,
+    await services.uploadSource(file.request, file.filename, bytes),
+  );
+}
+
+/** 성공하면 원본 바이트를, 실패하면 업무 오류를 JSON으로 보냅니다. */
+async function downloadSource(
+  request: IncomingMessage,
+  response: ServerResponse,
+  services: WebServices,
+): Promise<void> {
+  const result = await services.downloadSource(await readRequest(request));
+  if (!result.ok) {
+    succeed(response, result);
+    return;
+  }
+  response.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Length': result.data.sizeBytes,
+    'Content-Disposition': `attachment; filename="original.${result.data.format}"`,
+    'X-Source-Sha256': result.data.sourceSha256,
+  });
+  response.end(result.data.bytes);
 }
 
 /** 완성된 테스트 번들만 제공하며 프로젝트·설정·임의 파일은 열지 않습니다. */
@@ -145,7 +191,6 @@ async function staticFile(
 
 /** loopback·정확한 Host/Origin·쿠키·고정 헤더를 통과한 작업만 기존 서비스에 전달합니다. */
 export async function startWebTestServer(options: WebServerOptions): Promise<{
-  server: Server;
   url: string;
   close: () => Promise<void>;
 }> {
@@ -203,41 +248,11 @@ export async function startWebTestServer(options: WebServerOptions): Promise<{
             return;
           }
           if (upload) {
-            const metadata = request.headers['x-wiki-file-metadata'];
-            if (typeof metadata !== 'string' || metadata.length > 12_000)
-              throw new Error('invalid_request');
-            const decoded: unknown = JSON.parse(decodeURIComponent(metadata));
-            const file = fileMetadataSchema.parse(decoded);
-            const bytes = await readBytes(request, MAX_SOURCE_BYTES);
-            const result = await options.services.uploadSource(
-              file.request,
-              file.filename,
-              bytes,
-            );
-            response.writeHead(200, {
-              'Content-Type': 'application/json; charset=utf-8',
-            });
-            response.end(JSON.stringify(result));
+            await uploadSource(request, response, options.services);
             return;
           }
           if (request.url === '/__wiki_test/source-download') {
-            const result = await options.services.downloadSource(
-              await readRequest(request),
-            );
-            if (!result.ok) {
-              response.writeHead(200, {
-                'Content-Type': 'application/json; charset=utf-8',
-              });
-              response.end(JSON.stringify(result));
-              return;
-            }
-            response.writeHead(200, {
-              'Content-Type': 'application/octet-stream',
-              'Content-Length': result.data.sizeBytes,
-              'Content-Disposition': `attachment; filename="original.${result.data.format}"`,
-              'X-Source-Sha256': result.data.sourceSha256,
-            });
-            response.end(result.data.bytes);
+            await downloadSource(request, response, options.services);
             return;
           }
           const input = requestSchema.parse(await readRequest(request));
@@ -245,10 +260,7 @@ export async function startWebTestServer(options: WebServerOptions): Promise<{
             input.channel,
             input.args,
           );
-          response.writeHead(200, {
-            'Content-Type': 'application/json; charset=utf-8',
-          });
-          response.end(JSON.stringify(result));
+          succeed(response, result);
           return;
         }
         if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -284,7 +296,6 @@ export async function startWebTestServer(options: WebServerOptions): Promise<{
   origin = `http://127.0.0.1:${address.port}`;
   cookieName = `wiki_web_test_${address.port}`;
   return {
-    server,
     url: origin,
     close: async (): Promise<void> => {
       if (closing) return;

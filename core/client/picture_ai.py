@@ -21,7 +21,7 @@ OMITTED = "ai_picture_reading_limit_ocr_text_kept"
 NUMBERS_DIFFER = "ai_and_ocr_numbers_differ"
 # 한 문서에서 자동으로 AI에 보내는 그림 수. 넘는 그림은 PaddleOCR 글자와 확인 표시로 남는다.
 MAX_PICTURES = 40
-# 한 호출이 실패해도 나머지 그림은 살리도록 나누며, 개인 AI를 한꺼번에 여러 개 띄우지 않는다.
+# 한 호출이 실패해도 나머지 그림은 살리도록 묶음으로 나누며, 동시에 띄우는 개인 AI는 PARALLEL개까지다.
 BATCH_PICTURES = 8
 BATCH_BYTES = 6 * 1024 * 1024
 PARALLEL = 2

@@ -48,6 +48,52 @@ function claimQuote(
   return `${evidence.quote} · ${start}${typeof end === 'number' && end !== start ? '–' + String(end) : ''}행`;
 }
 
+type SentenceResultProps = {
+  record: ProposalRecord;
+  decision: KnowledgeValue | undefined;
+  canConnect: boolean;
+  onConnect: (decisionId: string, claimId: string) => void;
+};
+/** 한 문장을 다시 추출한 뒤 아직 연결하지 않은 관계를 골라 잇게 합니다. */
+function SentenceResult({
+  record,
+  decision,
+  canConnect,
+  onConnect,
+}: SentenceResultProps): JSX.Element | null {
+  const result =
+    decision && needsSentenceBinding(record, decision)
+      ? sentenceLink(record, decision.decision_id)
+      : null;
+  if (!result) return null;
+  const extracted = record.preview_claims.filter(
+    (item: ProposalClaim): boolean =>
+      result.result_ref.added_claim_ids.includes(item.claim_id),
+  );
+  return (
+    <div className={styles.sentenceResult} role="status">
+      {extracted.length === 0
+        ? '이 문장에서 새로 추가할 관계를 찾지 못했습니다. 기존 추출안을 유지했습니다.'
+        : '이 문장에서 다시 추출했습니다. 이전 관계와 대응하는 항목을 직접 연결해 주세요.'}
+      {extracted.map((item: ProposalClaim): JSX.Element => (
+        <div className={styles.removedRow} key={item.claim_id}>
+          <ProposalClaimSummary value={item.value} graph={record.submission} />
+          <span>{claimQuote(item, result.result_ref.sentence_line)}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!canConnect}
+            onClick={(): void => onConnect(result.execution_id, item.claim_id)}
+          >
+            이 관계로 연결
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** 추가·사라짐·그대로 세 묶음과 사라진 관계의 판단을 한 화면에서 처리합니다. */
 export function ProposalRelationDiff({
   record,
@@ -59,7 +105,14 @@ export function ProposalRelationDiff({
   canConnect,
   onConnect,
 }: ProposalRelationDiffProps): JSX.Element {
-  const { added, removed, same, undecidedIds, decisionLabels } = relations;
+  const {
+    added,
+    removed,
+    same,
+    undecidedIds,
+    decisionLabels,
+    latestDecisions,
+  } = relations;
   const undecided = undecidedIds.length;
   const last = sentenceLink(record, record.active_execution_id);
   const recovered =
@@ -108,19 +161,6 @@ export function ProposalRelationDiff({
             const label = decisionLabels.get(claim.claim_id) ?? null;
             const quote = claimQuote(claim);
             const open = selectedId === claim.claim_id;
-            const latest = record.decisions.findLast(
-              (item: KnowledgeValue): boolean =>
-                item.old_claim_id === claim.claim_id,
-            );
-            const result =
-              latest && needsSentenceBinding(record, latest)
-                ? sentenceLink(record, latest.decision_id)
-                : null;
-            const extracted = result
-              ? record.preview_claims.filter((item: ProposalClaim): boolean =>
-                  result.result_ref.added_claim_ids.includes(item.claim_id),
-                )
-              : [];
             return (
               <li key={claim.claim_id} data-pending={!label}>
                 <div className={styles.removedRow}>
@@ -145,34 +185,13 @@ export function ProposalRelationDiff({
                 {quote && (
                   <blockquote className={styles.claimQuote}>{quote}</blockquote>
                 )}
-                {open && result && (
-                  <div className={styles.sentenceResult} role="status">
-                    {extracted.length === 0
-                      ? '이 문장에서 새로 추가할 관계를 찾지 못했습니다. 기존 추출안을 유지했습니다.'
-                      : '이 문장에서 다시 추출했습니다. 이전 관계와 대응하는 항목을 직접 연결해 주세요.'}
-                    {extracted.map((item: ProposalClaim): JSX.Element => (
-                      <div className={styles.removedRow} key={item.claim_id}>
-                        <ProposalClaimSummary
-                          value={item.value}
-                          graph={record.submission}
-                        />
-                        <span>
-                          {claimQuote(item, result.result_ref.sentence_line)}
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={!canConnect}
-                          onClick={(): void =>
-                            onConnect(result.execution_id, item.claim_id)
-                          }
-                        >
-                          이 관계로 연결
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
+                {open && (
+                  <SentenceResult
+                    record={record}
+                    decision={latestDecisions.get(claim.claim_id)}
+                    canConnect={canConnect}
+                    onConnect={onConnect}
+                  />
                 )}
                 {open && renderDecision(claim)}
               </li>

@@ -147,6 +147,13 @@ export function KnowledgeComparisons({
     watch,
   );
   const detail = model.detail;
+  const references = new Map(
+    detail?.references.map(
+      (
+        item: KnowledgeComparisonReference,
+      ): [string, KnowledgeComparisonReference] => [item.reference_id, item],
+    ),
+  );
   // 상세에는 생성 시각이 없으므로 목록 밖의 선택은 확인한 실행 상태로 구별합니다.
   const outsidePage =
     detail?.record.id === model.selectedId &&
@@ -354,10 +361,7 @@ export function KnowledgeComparisons({
                   <CandidateCard
                     key={candidate.reference_id}
                     candidate={candidate}
-                    reference={detail.references.find(
-                      (item: KnowledgeComparisonReference): boolean =>
-                        item.reference_id === candidate.reference_id,
-                    )}
+                    reference={references.get(candidate.reference_id)}
                   />
                 ),
               )}
@@ -376,10 +380,7 @@ export function KnowledgeComparisons({
                       key={candidate.reference_id}
                       candidate={candidate}
                       excluded
-                      reference={detail.references.find(
-                        (item: KnowledgeComparisonReference): boolean =>
-                          item.reference_id === candidate.reference_id,
-                      )}
+                      reference={references.get(candidate.reference_id)}
                     />
                   ),
                 )}

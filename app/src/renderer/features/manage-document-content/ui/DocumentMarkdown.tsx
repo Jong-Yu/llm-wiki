@@ -1,6 +1,6 @@
 import { Children, memo, useEffect, useRef } from 'react';
 import type { ComponentPropsWithoutRef, JSX, ReactNode } from 'react';
-import type { ElementContent, Root, RootContent } from 'hast';
+import type { Element, ElementContent, Root, RootContent } from 'hast';
 import Markdown from 'react-markdown';
 import type { Components, ExtraProps, Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -90,101 +90,110 @@ const positionTags = new Set([
   'th',
 ]);
 
-/** Markdown 블록에 원본 파일 행 좌표를 붙이며 HTML 원문은 실행하지 않습니다. */
-function sourcePositions(options: {
+type MatchedEvidence = Extract<DocumentEvidenceMatch, { status: 'matched' }>;
+type SourcePositionOptions = {
   bodyStartLine: number;
   content: string;
   displayName?: string;
   evidence: DocumentEvidenceMatch | null;
-}): (tree: Root) => void {
+};
+
+/** 앱 제목과 같은 첫 제목은 생략합니다. 근거가 그 제목에 걸려 있으면 그대로 보입니다. */
+function repeatsTitle(
+  first: RootContent | undefined,
+  { bodyStartLine, displayName, evidence }: SourcePositionOptions,
+): boolean {
+  return (
+    first?.type === 'element' &&
+    first.tagName === 'h1' &&
+    first.children.length === 1 &&
+    first.children[0]?.type === 'text' &&
+    first.children[0].value === displayName &&
+    (evidence?.status !== 'matched' ||
+      (!!first.position &&
+        first.position.end.line + bodyStartLine - 1 < evidence.startLine))
+  );
+}
+
+/** 블록에 원문 행 범위를 붙이고, 코드 블록에는 첫 코드 줄의 행 번호도 붙입니다. */
+function markBlock(
+  node: Element,
+  offset: number,
+  source: readonly string[],
+  evidence: MatchedEvidence,
+): void {
+  if (!node.position || !positionTags.has(node.tagName)) return;
+  const start = node.position.start.line + offset;
+  const end = node.position.end.line + offset;
+  node.properties.dataSourceStartLine = start;
+  node.properties.dataSourceEndLine = end;
+  if (node.tagName !== 'pre') return;
+  // 근거가 그림 원문 안에 있으면 그 행을 표시할 수 있게 그림으로 바꾸지 않습니다.
+  node.properties.dataKeepSource =
+    start <= evidence.endLine && end >= evidence.startLine;
+  const code = node.children.find(
+    (child: ElementContent): boolean =>
+      child.type === 'element' && child.tagName === 'code',
+  );
+  if (code?.type !== 'element') return;
+  const fenced = /^\s*(?:`{3,}|~{3,})/.test(
+    source[node.position.start.line - 1] ?? '',
+  );
+  code.properties.dataSourceCodeStartLine = fenced ? start + 1 : start;
+}
+
+/** 한 문단에 여러 원문 행이 있을 수 있어, 서식을 유지하며 근거에 걸친 글만 행별로 나눕니다. */
+function splitEvidenceText(
+  child: ElementContent,
+  offset: number,
+  evidence: MatchedEvidence,
+): ElementContent[] {
+  if (child.type !== 'text' || !child.position) return [child];
+  const start = child.position.start.line + offset;
+  const end = child.position.end.line + offset;
+  if (start > evidence.endLine || end < evidence.startLine) return [child];
+  const lines = child.value.split(/\r\n?|\n/u);
+  if (lines.length !== end - start + 1) return [child];
+  const pieces: ElementContent[] = [];
+  for (const [index, value] of lines.entries()) {
+    const number = start + index;
+    if (index) pieces.push({ type: 'text', value: '\n' });
+    if (!value) continue;
+    if (number < evidence.startLine || number > evidence.endLine) {
+      pieces.push({ type: 'text', value });
+      continue;
+    }
+    pieces.push({
+      type: 'element',
+      tagName: 'span',
+      properties: { dataSourceStartLine: number, dataSourceEndLine: number },
+      children: [{ type: 'text', value }],
+    });
+  }
+  return pieces;
+}
+
+/** Markdown 블록에 원본 파일 행 좌표를 붙이며 HTML 원문은 실행하지 않습니다. */
+function sourcePositions(options: SourcePositionOptions): (tree: Root) => void {
   return (tree: Root): void => {
-    const evidence = options.evidence;
-    const first = tree.children[0];
-    // 원문 행 번호를 바꾸지 않고, 근거 범위 밖에서 앱 제목과 같은 첫 제목만 생략합니다.
-    if (
-      first?.type === 'element' &&
-      first.tagName === 'h1' &&
-      first.children.length === 1 &&
-      first.children[0]?.type === 'text' &&
-      first.children[0].value === options.displayName &&
-      (evidence?.status !== 'matched' ||
-        (first.position &&
-          first.position.end.line + options.bodyStartLine - 1 <
-            evidence.startLine))
-    )
-      tree.children.shift();
+    if (repeatsTitle(tree.children[0], options)) tree.children.shift();
+    const { evidence } = options;
     if (evidence?.status !== 'matched') return;
-    const { startLine, endLine } = evidence;
+    const matched = evidence;
+    const offset = options.bodyStartLine - 1;
     const source = options.content.split(/\r\n|\r|\n/);
     function visit(node: Root | RootContent): void {
-      if (
-        node.type === 'element' &&
-        node.position &&
-        positionTags.has(node.tagName)
-      ) {
-        node.properties.dataSourceStartLine =
-          node.position.start.line + options.bodyStartLine - 1;
-        node.properties.dataSourceEndLine =
-          node.position.end.line + options.bodyStartLine - 1;
-        if (node.tagName === 'pre') {
-          // 근거가 그림 원문 안에 있으면 그 행을 표시할 수 있게 그림으로 바꾸지 않습니다.
-          node.properties.dataKeepSource =
-            node.position.start.line + options.bodyStartLine - 1 <= endLine &&
-            node.position.end.line + options.bodyStartLine - 1 >= startLine;
-          const code = node.children.find(
-            (child: RootContent): boolean =>
-              child.type === 'element' && child.tagName === 'code',
-          );
-          if (code?.type === 'element')
-            code.properties.dataSourceCodeStartLine =
-              node.position.start.line +
-              options.bodyStartLine -
-              1 +
-              (/^\s*(?:`{3,}|~{3,})/.test(
-                source[node.position.start.line - 1] ?? '',
-              )
-                ? 1
-                : 0);
-        }
-      }
+      if (node.type === 'element') markBlock(node, offset, source, matched);
       if ('children' in node) node.children.forEach(visit);
       if (
-        node.type !== 'element' ||
-        node.tagName === 'pre' ||
-        node.tagName === 'code'
+        node.type === 'element' &&
+        node.tagName !== 'pre' &&
+        node.tagName !== 'code'
       )
-        return;
-      // 한 문단에 여러 원문 행이 있을 수 있습니다. 서식을 유지하며 일치하는 텍스트만 행별로 나눕니다.
-      node.children = node.children.flatMap(
-        (child: ElementContent): ElementContent[] => {
-          if (child.type !== 'text' || !child.position) return [child];
-          const start = child.position.start.line + options.bodyStartLine - 1;
-          const end = child.position.end.line + options.bodyStartLine - 1;
-          if (start > endLine || end < startLine) return [child];
-          const lines = child.value.split(/\r\n?|\n/u);
-          if (lines.length !== end - start + 1) return [child];
-          const pieces: ElementContent[] = [];
-          for (const [offset, value] of lines.entries()) {
-            const number = start + offset;
-            if (offset) pieces.push({ type: 'text', value: '\n' });
-            if (!value) continue;
-            if (number < startLine || number > endLine) {
-              pieces.push({ type: 'text', value });
-              continue;
-            }
-            pieces.push({
-              type: 'element',
-              tagName: 'span',
-              properties: {
-                dataSourceStartLine: number,
-                dataSourceEndLine: number,
-              },
-              children: [{ type: 'text', value }],
-            });
-          }
-          return pieces;
-        },
-      );
+        node.children = node.children.flatMap(
+          (child: ElementContent): ElementContent[] =>
+            splitEvidenceText(child, offset, matched),
+        );
     }
     visit(tree);
   };

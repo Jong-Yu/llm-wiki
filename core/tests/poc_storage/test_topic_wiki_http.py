@@ -2,27 +2,21 @@
 import asyncio
 from copy import deepcopy
 import json
-from pathlib import Path
-import tempfile
 from typing import get_args
 import unittest
 from unittest.mock import patch
 
 import httpx2
-from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from core.api.v1.topics.schemas import Wiki
 from core.client.topic_wiki import Builder
 from core.client.topic_wiki_sync import sync_topic_wiki
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.topic_sections import section_sources, split_documents
-from core.modules.access.policy import AccessPolicy
 from core.modules.analysis_inputs.contracts import InputConflictError
 from core.modules.documents.store import WikiStore
 from core.modules.topics.store import TopicStore, _ADDED_TERM_FIELDS
-from core.runtime.application import create_application
-from core.tests.poc_access.fixtures import grant_test_membership
-from tools.initialize_server import initialize_new_server
+from core.tests.poc_storage.fixtures import signed_in_server
 
 BODY = "# 재시도\n\n## 기본\n\n푸시 재시도는 3회로 한다.\n\n## 예외\n\n선박 통신 단절 알림은 24시간까지 재시도한다.\n"
 
@@ -33,16 +27,8 @@ def cite(section, quote):
 
 class TopicWikiHTTP(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        paths = initialize_new_server(Path(folder.name).resolve() / "server")
-        self.policy = AccessPolicy(Path(paths["access_config"]), Path(paths["tenant_root"]))
-        self.client = self.enterContext(TestClient(create_application(self.policy), base_url="http://127.0.0.1:8766"))
-        user = self.client.post("/api/v1/auth/signup", json={"name": "위키 사용자"}).json()["data"]
-        self.user = grant_test_membership(self.policy, user)
-        self.headers = {"Authorization": "Bearer " + self.user["token"]}
-        self.prefix = "/api/v1/tenants/" + self.user["default_tenant"]
-        self.root = Path(paths["tenant_root"]) / self.user["default_tenant"]
+        signed_in_server(self, "위키 사용자")
+        self.root = self.policy.tenant_root / self.user["default_tenant"]
         self.document = self.save(BODY)
         sections = split_documents([{"id": 1, "document": "재시도.md", "content": self.document["content"]}])
         self.basic, self.exception = list(sections)

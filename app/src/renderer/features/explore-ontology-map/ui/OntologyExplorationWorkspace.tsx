@@ -9,6 +9,7 @@ import {
 } from '@renderer/shared/lib/workspaceActivity';
 import { OntologyExplorer } from './OntologyExplorer';
 import { OntologyMapWorkspace } from './OntologyMapWorkspace';
+import { isMultiDocumentTask } from '../model/ontologyWorkspace';
 import type { UseRelationTodo } from './OntologyReviewDone';
 import { createOntologyQueryClient } from '../api/ontologyExploration.queries';
 
@@ -22,7 +23,7 @@ type RetainedOntology = {
 export function OntologyExplorationWorkspace({
   useRelationTodo,
 }: {
-  useRelationTodo?: UseRelationTodo;
+  useRelationTodo: UseRelationTodo;
 }): JSX.Element {
   const [client] = useState(createOntologyQueryClient);
   useEffect((): (() => void) => {
@@ -45,7 +46,7 @@ export function OntologyExplorationWorkspace({
     search.get('path') ||
     search.get('document') ||
     search.get('mode') ||
-    ['reviews', 'cleanup', 'relation-new'].includes(search.get('view') ?? ''),
+    isMultiDocumentTask(search.get('view')),
   );
   const [stored, setStored] = useState<RetainedOntology>(
     (): RetainedOntology => ({
@@ -65,7 +66,7 @@ export function OntologyExplorationWorkspace({
       {stored.visitedSearch && (
         <div hidden={legacy} style={{ height: '100%', minHeight: 0 }}>
           <WorkspaceActivity active={active && !legacy}>
-            <OntologyExplorer active={active && !legacy} />
+            <OntologyExplorer />
           </WorkspaceActivity>
         </div>
       )}

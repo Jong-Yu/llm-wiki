@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { QueryFunctionContext } from '@tanstack/react-query';
-import { citationPlaces } from '../api/knowledgeChat.api';
+import { citationPlaces } from '../api/answerEvidence.api';
 import { useReadQueries } from '@renderer/shared/lib/readQueries';
 import { useId, useMemo, useState } from 'react';
 import type { JSX } from 'react';
@@ -11,11 +11,7 @@ import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { Icon } from '@renderer/shared/ui/Icon';
 import type { ExportFormat } from '@contracts/fileExports.contract';
 import { splitOutputDirective } from '../model/outputIntent';
-import {
-  answerFileTitle,
-  leadSentence,
-  countTables,
-} from '../model/fileSummary';
+import { answerFileTitle, leadSentence } from '../model/fileSummary';
 import {
   citationLines,
   citationTitle,
@@ -49,8 +45,11 @@ import { AnswerFileCard } from './AnswerFileCard';
 import { TemplateAnswerFile } from './TemplateAnswerFile';
 import { TermQuestion } from './TermQuestion';
 import { splitTemplateResult } from '../model/templateSnapshot';
-import type { TemplateSnapshot } from '../model/templateSnapshot';
-import type { TemplateSession } from '@contracts/templates.contract';
+import type {
+  TemplateResult,
+  TemplateSnapshot,
+} from '../model/templateSnapshot';
+import type { QuestionSession } from '@contracts/questionRuns.contract';
 type SupportNoticeProps = {
   support: NonNullable<ChatTurn['support']>;
 };
@@ -150,11 +149,11 @@ type ChatReplyProps = {
   onDownload: (format: ExportFormat) => void;
   onCopyError: () => void;
   templateSnapshot?: TemplateSnapshot;
-  templateSession?: TemplateSession;
+  session: QuestionSession;
   /** 최근 답에만 줍니다. 근거가 부족하고 웹을 쓰지 않은 답에서만 카드가 보입니다(D-186). */
   onAllowWeb?: () => void;
   /** 최근 답이고 답을 남길 권한이 있을 때만 두 말이 같은지 묻습니다. */
-  asksTerms?: boolean;
+  asksTerms: boolean;
 };
 /** 저장된 답변 하나에 본문, 실제 근거, 요청한 파일, 가능한 동작만 붙입니다. */
 export function ChatReply({
@@ -175,23 +174,21 @@ export function ChatReply({
   onDownload,
   onCopyError,
   templateSnapshot,
-  templateSession,
+  session,
   onAllowWeb,
-  asksTerms = false,
+  asksTerms,
 }: ChatReplyProps): JSX.Element {
   const [expandedSources, setExpandedSources] = useState(false);
   const [webDenied, setWebDenied] = useState(false);
   const { cache, snapshot } = useReadQueries();
   const positions = useQuery({
-    queryKey: cache.key('chat-citation-lines', templateSession, turn.id),
-    enabled: expandedSources && !!templateSession && !snapshot.failure,
+    queryKey: cache.key('chat-citation-lines', session, turn.id),
+    enabled: expandedSources && !snapshot.failure,
     retry: false,
     queryFn: ({
       signal,
     }: QueryFunctionContext): ReturnType<typeof citationPlaces> =>
-      templateSession
-        ? citationPlaces(templateSession, citations, signal)
-        : Promise.resolve({}),
+      citationPlaces(session, citations, signal),
   });
   const linked = citations.map(
     (item: KnowledgeValue, index: number): KnowledgeValue => ({
@@ -200,13 +197,14 @@ export function ChatReply({
     }),
   );
   const ordinary = splitOutputDirective(turn.content);
-  const plan = templateSnapshot ? splitTemplateResult(turn.content) : null;
+  const templated = !!templateSnapshot;
+  const plan = useMemo(
+    (): TemplateResult | null =>
+      templated ? splitTemplateResult(turn.content) : null,
+    [templated, turn.content],
+  );
   const format = templateSnapshot ? null : ordinary.format;
   const body = plan?.body ?? ordinary.body;
-  const recommended = useMemo(
-    (): ExportFormat => suggested ?? (countTables(body) > 0 ? 'xlsx' : 'docx'),
-    [body, suggested],
-  );
   // 짧은 파일 답변은 문단·목록까지 읽을 수 있게 두고 긴 본문만 카드에서 펼칩니다.
   const summary =
     format && (body.length > 650 || body.split('\n', 14).length > 12)
@@ -414,10 +412,9 @@ export function ChatReply({
       {/* 한 답변에서 승인 창과 질문 창은 한 번에 하나만 엽니다. */}
       {asksTerms &&
         (!asksWeb || webDenied) &&
-        templateSession &&
         !templateSnapshot &&
         turn.status !== 'failed' && (
-          <TermQuestion session={templateSession} turn={turn} />
+          <TermQuestion session={session} turn={turn} />
         )}
       {turn.status === 'failed' && (
         <StatusNotice variant="box" tone="warning">
@@ -438,22 +435,20 @@ export function ChatReply({
           title={answerFileTitle(body, title)}
           sources={sources}
           preview={Boolean(summary)}
-          recommended={recommended}
+          recommended={suggested}
           downloading={downloading}
           onDownload={onDownload}
         />
       )}
-      {templateSnapshot &&
-        templateSession &&
-        plan?.hasPlan &&
-        turn.status !== 'failed' && (
-          <TemplateAnswerFile
-            session={templateSession}
-            snapshot={templateSnapshot}
-            content={turn.content}
-            conversation={title}
-          />
-        )}
+      {templateSnapshot && plan?.hasPlan && turn.status !== 'failed' && (
+        <TemplateAnswerFile
+          session={session}
+          snapshot={templateSnapshot}
+          plan={plan}
+          content={turn.content}
+          conversation={title}
+        />
+      )}
       {(showEvidence || file || !!versions || !!templateSnapshot) && (
         <AnswerActions
           body={body || plan?.preview || ''}

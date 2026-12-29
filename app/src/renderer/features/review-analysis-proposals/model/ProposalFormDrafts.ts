@@ -1,7 +1,5 @@
 import { z } from 'zod';
 import type {
-  PrepareFields,
-  SubmitFields,
   DecisionFields,
   CompletionFields,
 } from './analysisProposal.schema';
@@ -37,6 +35,9 @@ export const proposalFormsSchema = z.object({
   ),
 });
 export type ProposalForms = z.infer<typeof proposalFormsSchema>;
+/** 예전 화면에서 직접 입력한 값으로, 지금은 보여 주기만 합니다. */
+type PrepareFields = ProposalForms['prepare'][string];
+export type SubmitFields = ProposalForms['submit'][string];
 /** 한 인증 범위의 입력만 소유하고 변경 즉시 보호 복구에 전달합니다. */
 export class ProposalFormDrafts {
   prepare = new Map<string, PrepareFields>();

@@ -1,34 +1,18 @@
 """Storage contracts through the real authenticated API, with isolated data."""
 from hashlib import sha256
 import json
-from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
-from core.modules.access.policy import AccessPolicy
 from core.modules.documents import changes
-from core.runtime.application import create_application
 from core.tests.poc_access.fixtures import grant_test_membership
-from tools.initialize_server import initialize_new_server
+from core.tests.poc_storage.fixtures import signed_in_server
 
 
 class StorageHTTP(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        paths = initialize_new_server(Path(tmp.name).resolve() / 'server')
-        self.config = Path(paths['access_config'])
-        self.policy = AccessPolicy(self.config, Path(paths['tenant_root']))
-        self.client = self.enterContext(TestClient(create_application(self.policy), base_url='http://127.0.0.1:8766'))
-        response = self.client.post('/api/v1/auth/signup',json={'name':'저장 사용자'})
-        self.assertEqual(response.status_code,200,response.text)
-        self.user = response.json()['data']
-        self.user = grant_test_membership(self.policy, self.user)
-        self.headers = {'Authorization':'Bearer '+self.user['token']}
-        self.prefix = '/api/v1/tenants/'+self.user['default_tenant']
+        signed_in_server(self, '저장 사용자')
 
     def save(self, content, revision=None, **kw):
         return self.client.put(self.prefix+'/documents/content',headers=self.headers,

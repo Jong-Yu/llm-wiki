@@ -16,8 +16,7 @@ from core.api.dependencies import (
     access_value, authorize_source, authorized, credential, envelope, scope_key,
 )
 from core.api.concurrency import run_owned_thread
-from core.api.errors import cleanup_failure_details, error_response
-from core.api.ingress import RequestInputError
+from core.api.errors import error_response
 from core.api.schemas import Envelope
 from core.modules.access.policy import AccessScope
 from core.modules.sources.store import SourceStore
@@ -91,7 +90,7 @@ async def register(request, scope, token, version=False, source_id=None):
 
 
 # 임시 보관과 공개 저장을 분리한다. 공개 전 최신 권한을 확인하고 이미 성공한 저장은 다시 실행하지 않는다.
-async def _register(request, scope, token, version=False, source_id=None):
+async def _register(request, scope, token, version, source_id):
     store = SourceStore(scope.store)
     staged = None
     value = None
@@ -121,10 +120,6 @@ async def _register(request, scope, token, version=False, source_id=None):
                 expected_registration_revision=fields.get("expected_registration_revision"),
                 authorize=current_authorization)
         await run_owned_thread(commit_owned)
-    except RequestInputError as error:
-        warnings = cleanup_failure_details(error)
-        return error_response(error.status, error.code, error.message,
-                              details={"cleanup_failures": warnings} if warnings else None)
     except ClientDisconnect:
         return error_response(400, "upload_disconnected", "The source upload was interrupted.")
     finally:

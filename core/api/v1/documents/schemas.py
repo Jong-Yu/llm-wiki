@@ -2,8 +2,9 @@
 # cursor는 다음 목록 페이지를 이어 읽는 표식이고 revision은 읽은 내용의 버전 지문이다.
 
 from typing import Literal
-from pydantic import Field, JsonValue, model_serializer, model_validator
-from core.api.schemas import Access, Model, PaginationQuery
+from pydantic import Field, JsonValue, model_validator
+from core.api.schemas import Access, Model, Page, PaginationQuery
+from core.modules.sources.contracts import SOURCE_MEDIA_TYPES
 
 
 class ListQuery(PaginationQuery):
@@ -94,31 +95,24 @@ class DocumentContent(Model):
     access: Access
 
 
+def _unrequested(**limits):
+    """요청하지 않은 목록에는 이 칸을 넣지 않는다(HTTP·MCP 응답을 같게 유지). 0은 그대로 보인다."""
+    return Field(None, exclude_if=lambda value: value is None, **limits)
+
+
 class DocumentItem(Model):
     document: str
     revision: str
     source_status: Literal["unlinked", "linked"]
     # 관계 추출 상태(그래프 머리 값 기준). 목록이 문서마다 따로 묻지 않게 함께 준다.
-    graph_status: Literal["ready", "stale", "missing", "unknown"] | None = None
+    graph_status: Literal["ready", "stale", "missing", "unknown"] | None = _unrequested()
     # 목록 표시용 판본 수(현재 판 포함). 요청하지 않았거나 셀 수 없으면 생략한다.
-    version_count: int | None = None
-    size_bytes: int | None = Field(None, ge=0)
+    version_count: int | None = _unrequested()
+    size_bytes: int | None = _unrequested(ge=0)
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
     document_id: str | None = None
     body_revision: str | None = None
     authorship: dict[str, JsonValue] = Field(default_factory=lambda: {"status": "unknown", "created": None, "updated": None})
-
-    @model_serializer(mode="wrap")
-    def _omit_unrequested_status(self, handler):
-        # 요청하지 않은 목록에는 이 칸을 넣지 않는다(HTTP·MCP 응답을 같게 유지).
-        value = handler(self)
-        if value.get("graph_status") is None:
-            value.pop("graph_status", None)
-        if value.get("version_count") is None:
-            value.pop("version_count", None)
-        if value.get("size_bytes") is None:
-            value.pop("size_bytes", None)
-        return value
 
 
 class RegisteredSourceItem(Model):
@@ -128,21 +122,11 @@ class RegisteredSourceItem(Model):
     source_version: str
     source_sha256: str
     size_bytes: int
-    format: Literal["md", "txt", "pdf", "xlsx", "docx", "pptx", "ppt", "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"]
+    format: Literal[*SOURCE_MEDIA_TYPES]
     registration_revision: str
     documents: list[dict[str, JsonValue]]
     analysis_status: Literal["not_started"]
 
 
-# complete/truncated/skipped를 함께 봐야 목록이 전부인지 판단할 수 있다. 빈 items만으로 자료가 없다고 단정하지 않는다.
-class DocumentPage(Model):
-    items: list[DocumentItem | RegisteredSourceItem]
-    scope: dict[str, JsonValue]
-    catalog_revision: str
-    next_cursor: str | None
-    complete: bool
-    truncated: bool
-    skipped: list[dict[str, JsonValue]]
-    scanned: int
-    requires_refresh: bool
-    access: Access
+class DocumentPage(Page[DocumentItem | RegisteredSourceItem]):
+    pass

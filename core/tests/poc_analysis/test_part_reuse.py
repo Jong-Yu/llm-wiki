@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from core.client.ai import segmented_input as inputs
+from core.client.ai import part_shift
 from core.client.ai.part_reuse import PartStore, complete_bound, rebase, scope
 
 SIZE = 600
@@ -146,8 +147,8 @@ class PartReuseTests(unittest.TestCase):
         report = value["diagnostics"]
         self.assertEqual(report["reviewed_ranges"], [{"start_line": 45, "end_line": 47}])
         self.assertEqual(report["findings"][0]["source"]["start_line"], 45)
-        self.assertEqual(report["omissions"], ["45–46행의 표와 9000행 자료"])
-        self.assertEqual(report["findings"][0]["reason"], "45행 확인")
+        self.assertEqual(report["omissions"], ["40–41행의 표와 9000행 자료" + part_shift.NOTE])
+        self.assertEqual(report["findings"][0]["reason"], "40행 확인" + part_shift.NOTE)
         self.assertEqual(value["segment"], identity)
         self.assertEqual(entry, kept)
 
@@ -204,39 +205,22 @@ class PartReuseTests(unittest.TestCase):
         complete_bound(self.root, path, *args)
         self.assertFalse(list(self.root.parent.rglob("complete.json")))
 
-    def test_table_dimensions_within_the_part_are_not_line_numbers(self):
+    def test_notes_keep_their_text_and_say_which_version_they_count(self):
         value = payload(1)
-        value["diagnostics"]["warnings"] = ["1~3행의 표는 2행 3열이다.", "표는 총 2행이다.",
-                                            "원문 2행에 설명이 있다.", "원문 2행 × 3열 표"]
+        # 줄 번호인지 행 수인지 글만으로 확실히 가릴 수 없다. 고치지 않고 이전 버전 기준임을 알린다.
+        notes = ["1~3행의 표는 2행 3열이다.", "35~47줄의 표를 나누지 못했다.", "슬라이드 40번과 41번이 상충한다."]
+        value["diagnostics"]["warnings"] = [*notes, "외부 지식으로 고치지 않았다."]
         entry = {"payload": value, "lines": {"number": 1, "last": 3, "anchor": 1}}
         moved = rebase(entry, identity={"source_revision": "b" * 64}, lines={"number": 5, "last": 7, "anchor": 5})
         self.assertEqual(moved["diagnostics"]["warnings"],
-                         ["5~7행의 표는 2행 3열이다.", "표는 총 2행이다.", "원문 6행에 설명이 있다.", "원문 2행 × 3열 표"])
+                         [*(text + part_shift.NOTE for text in notes), "외부 지식으로 고치지 않았다."])
         self.assertEqual(moved["diagnostics"]["reviewed_ranges"], [{"start_line": 5, "end_line": 7}])
-
-    def test_row_counts_and_ambiguous_references_when_a_part_moves(self):
-        source = "본문\n" * 100
-        moved = "추가\n" * 5 + source
-        part = inputs.part_range(moved, 1, len(moved) - len(source), len(moved))
-        store = self.store(source)
-        value = payload(42)
-        value["diagnostics"]["warnings"] = ["표에는 30행이 있습니다.", "표에는 30~40행이 있습니다.",
-                                            "원문 42행에 9000행 자료가 있다."]
-        store.save(self.plan(store, source)[0], source=source, coordinates=inputs.source_coordinates(source),
-                   payload=value, execution={})
-        store.complete()
-        current = self.store(moved)
-
-        def find():
-            return current.find(part, source=moved, coordinates=inputs.source_coordinates(moved),
-                                identity={"source_revision": revision(moved)})
-
-        report = find()["payload"]["diagnostics"]
-        self.assertEqual(report["warnings"], ["표에는 30행이 있습니다.", "표에는 30~40행이 있습니다.",
-                                              "원문 47행에 9000행 자료가 있다."])
-        self.assertEqual(report["findings"][0]["source"]["start_line"], 47)
-        current.entries[part["sha256"]]["payload"]["diagnostics"]["warnings"] = ["42행에 설명이 있다."]
-        self.assertIsNone(find())
+        self.assertEqual(moved["diagnostics"]["findings"][0]["source"]["start_line"], 5)
+        again = rebase({**entry, "payload": moved, "lines": {"number": 5, "last": 7, "anchor": 5}},
+                       identity={"source_revision": "c" * 64}, lines={"number": 9, "last": 11, "anchor": 9})
+        self.assertEqual(again["diagnostics"]["warnings"], moved["diagnostics"]["warnings"])
+        same = rebase(entry, identity={"source_revision": "b" * 64}, lines=entry["lines"])
+        self.assertEqual(same["diagnostics"]["warnings"], value["diagnostics"]["warnings"])
 
     def test_edit_after_a_failed_run_keeps_the_older_finished_parts(self):
         old = document()

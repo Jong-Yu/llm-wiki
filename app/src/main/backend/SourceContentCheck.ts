@@ -5,7 +5,6 @@ import { z } from 'zod';
 import type { SourceFormat } from '@contracts/documents.contract';
 import { aiArguments, personalAi } from './personalAi';
 import {
-  assertPersonalRuntime,
   createPrivateExecution,
   personalRuntimePaths,
   runPersonalCommand,
@@ -62,7 +61,6 @@ export function createSourceContentCheck(options: {
   ): Promise<SourceCheckResult> => {
     const runtime = options.runtime ?? personalRuntimePaths();
     await emptied;
-    await assertPersonalRuntime(runtime);
     const execution = await createPrivateExecution(
       runtime,
       options.workRoot,

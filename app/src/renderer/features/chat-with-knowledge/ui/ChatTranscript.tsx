@@ -16,24 +16,12 @@ import { ChatClarification } from './ChatClarification';
 import { ChatReply } from './ChatReply';
 import { chatLocationForThread } from '../model/chatNavigation';
 import { partialSearch } from '../model/chatCitations';
+import type { CitationUse } from '../model/citationUses';
+import { downloadTitle } from '../model/fileSummary';
 import { templateById } from '../model/answerTemplates';
-
 import type { KnowledgeChatModel } from '../model/useKnowledgeChat';
 import type { RefObject } from 'react';
 import type { Dispatch } from 'react';
-
-/** 파일 이름으로 쓸 제목에서 제어 문자를 빼고 비면 기본값을 씁니다. */
-export function downloadTitle(title: string): string {
-  const cleaned = Array.from(title)
-    .filter((character: string): boolean => {
-      const code = character.charCodeAt(0);
-      return code >= 32 && code !== 127;
-    })
-    .join('')
-    .trim()
-    .slice(0, 200);
-  return cleaned && cleaned !== '새 대화' ? cleaned : 'AI 답변';
-}
 
 type ChatTranscriptProps = {
   visibleMessages: ChatMessage[];
@@ -49,19 +37,7 @@ type ChatTranscriptProps = {
   access: ChatAccess;
   latest: ChatTurn | undefined;
   downloading: boolean;
-  selectedUse:
-    | {
-        citation: number;
-        at: number;
-        excerpt: string | null;
-        match:
-          | 'verified'
-          | 'not_found'
-          | 'no_excerpt'
-          | 'unparsed'
-          | 'no_quote';
-      }
-    | undefined;
+  selectedUse: CitationUse | undefined;
   selectEvidence: (turn: ChatTurn, index?: number, use?: number) => void;
   downloadAnswer: (turn: ChatTurn, format: ExportFormat) => Promise<void>;
   setDownloadError: Dispatch<SetStateAction<string>>;
@@ -152,7 +128,7 @@ export function ChatTranscript({
               templateById(question?.template?.id ?? '')?.suggestedFormat
             }
             templateSnapshot={question?.registeredTemplate}
-            templateSession={access.session}
+            session={access.session}
             asksTerms={
               latest?.id === turn.id && access.permissions.includes('write')
             }

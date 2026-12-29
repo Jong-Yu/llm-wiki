@@ -7,6 +7,7 @@ import type { DocumentContent } from '@contracts/documents.contract';
 import type { ProposalExecutionLocal } from '@contracts/proposalExecution.contract';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import { Icon } from '@renderer/shared/ui/Icon';
+import type { DocumentRelationStatus } from '../api/documentContent.api';
 import type { DocumentExtractionModel } from '../model/useDocumentExtraction';
 import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
@@ -46,7 +47,7 @@ type ExtractionButtonProps = {
   model: DocumentExtractionModel;
   disabled: boolean;
   /** 관계 상태: 최신이면 실행 중·확인할 결과가 없을 때 단추를 숨깁니다(시안 DH-01). */
-  relationStatus: 'ready' | 'stale' | 'missing' | 'unknown';
+  relationStatus: DocumentRelationStatus;
 };
 /** 준비와 시작을 한 번에 실행하는 상단 버튼. 응답 유실 후에는 같은 요청의 결과 확인으로 바뀝니다. */
 export function DocumentExtractionButton({

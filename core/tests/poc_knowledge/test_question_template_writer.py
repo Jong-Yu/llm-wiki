@@ -337,7 +337,6 @@ class TemplateParts(unittest.TestCase):
         from core.modules.templates.store import TemplateStore
         from core.tests.poc_templates.test_render import package, W
         from core.tests.poc_knowledge.test_question_template_sources import TemplateQuestionSourcesTests
-        from core.tests.poc_knowledge.test_question_grounding import QuestionGroundingHTTPTests
         from core.client.question_grounding import run_grounded_model
         fixture = TemplateQuestionSourcesTests(methodName='runTest')
         fixture.setUp()
@@ -347,7 +346,7 @@ class TemplateParts(unittest.TestCase):
                 f'<w:p><w:r><w:t>[작성 {i}]</w:t></w:r></w:p>' for i in range(65))
             + '<w:sectPr/></w:body></w:document>'})
         template = TemplateStore(fixture.scope).save(request_id=uuid4().hex,name='큰 양식',instructions='조건 보존',
-            filename='form.docx',content=original,before_commit=lambda:None)['template']
+            filename='form.docx',content=original,before_commit=lambda:None)[0]['template']
         fixture.template_ref = {key:template[key] for key in ('id','revision')}
         detail = fixture.get(f"/templates/{template['id']}/versions/{template['revision']}")
         question = snapshot_question(detail)
@@ -355,7 +354,7 @@ class TemplateParts(unittest.TestCase):
         identifier = fixture.final_id(execution)
         values = [{'action':'write_fields','replacements':[{'id':item['id'],'text':f'조건 유지 [[{identifier}]].'} for item in group],
                    'clarification':None} for group in partition(detail['generation']['fields'])]
-        before = QuestionGroundingHTTPTests.canonical_source_files(fixture)
+        before = fixture.canonical_source_files()
         with TemporaryDirectory() as directory:
             owner = fixture.owner(directory,execution)
             async def read_registered(reference):
@@ -384,4 +383,4 @@ class TemplateParts(unittest.TestCase):
             json={'content':content},headers={'Authorization':'Bearer '+fixture.token})
         self.assertEqual(response.status_code,200,response.text if response.status_code!=200 else '')
         self.assertEqual(response.headers['x-content-sha256'],sha256(response.content).hexdigest())
-        self.assertEqual(QuestionGroundingHTTPTests.canonical_source_files(fixture),before)
+        self.assertEqual(fixture.canonical_source_files(),before)

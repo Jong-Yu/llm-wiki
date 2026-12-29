@@ -376,11 +376,6 @@
   color: var(--wiki-color-text-secondary);
   font-size: 12px;
 }
-.source {
-  font: 12px/18px var(--wiki-font-family-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 @container ontology (max-width: 899px) {
   .header {
     flex-wrap: wrap;

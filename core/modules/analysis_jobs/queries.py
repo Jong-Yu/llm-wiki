@@ -13,7 +13,7 @@ from core.common.read_metrics import cache_event, increment, span
 from core.common.read_snapshots import observation
 from core.modules.documents.listing import CatalogChangedError, InvalidCursorError
 from core.modules.sources import files, trash
-from core.modules.sources.contracts import SourceCorruptError
+from core.modules.sources.contracts import MAX_SOURCE_BYTES, SourceCorruptError
 from . import contracts as limits, records
 from .contracts import JobCorruptError
 from core.common.storage_layout import personal_root
@@ -50,9 +50,10 @@ def project(self, job, *, state=None):
     from .registration import registration
     # **job으로 기존 항목을 펼치고 조회 항목을 추가한다. 실행 가능 여부는 execution_ready,
     # 실제 자료 저장의 부분/전체 완료는 result_summary에서 각각 확인한다.
-    return {**job, **(listing_state(self, job) if state is None else state), "execution_ready": False,
-        "result_summary": result_summary(self, job), "registration": registration(job),
-        "conversion": records.read(self, self.job_root(job["job_id"]) / "conversion.json") if registration(job) else None,
+    state = listing_state(self, job) if state is None else state
+    results, registered = result_summary(self, job), registration(job)
+    return {**job, **state, "execution_ready": False, "result_summary": results, "registration": registered,
+        "conversion": records.read(self, self.job_root(job["job_id"]) / "conversion.json") if registered else None,
         **input_readiness(self, job)}
 
 
@@ -193,7 +194,7 @@ def _cached_job(job_id, job, tenant, user_id):
             limits.identifier(job["run_id"])
         source = job["source_ref"]
         if (type(source) is not dict or set(source) != {"source_id", "source_version", "source_sha256", "size_bytes", "registration_revision"}
-                or type(source["size_bytes"]) is not int or not 0 <= source["size_bytes"] <= 20 * 1024 * 1024):
+                or type(source["size_bytes"]) is not int or not 0 <= source["size_bytes"] <= MAX_SOURCE_BYTES):
             raise ValueError()
         limits.identifier(source["source_id"]); limits.identifier(source["source_version"])
         limits.revision(source["source_sha256"]); limits.revision(source["registration_revision"])
@@ -212,7 +213,7 @@ def _cached_source(source):
         if not source["missing"]:
             limits.identifier(source["source_version"])
             limits.revision(source["registration_revision"]); limits.revision(source["source_sha256"])
-            if type(source["size_bytes"]) is not int or not 0 <= source["size_bytes"] <= 20 * 1024 * 1024:
+            if type(source["size_bytes"]) is not int or not 0 <= source["size_bytes"] <= MAX_SOURCE_BYTES:
                 raise ValueError()
     except (ValueError, TypeError, KeyError) as error:
         raise CanonicalIndexUnavailable("The cached source observation is invalid.", reason="corrupt") from error
@@ -231,17 +232,16 @@ def _cached_lease(lease):
         raise CanonicalIndexUnavailable("The cached lease observation is invalid.", reason="corrupt") from error
 
 
-def _indexed_values(self, index, jobs, tenant, user_id, scope, *, fingerprints=None, source_paths=None):
+def _indexed_values(self, index, jobs, tenant, user_id, scope, *, fingerprints, source_paths):
     observed = {name: {} for name in (
         "analysis_job_owners", "analysis_jobs", "analysis_job_leases", "analysis_job_sources")}
     def fingerprint(path, *, record=False, missing=False):
         key = path.relative_to(self.store.data_dir).as_posix()
-        if fingerprints is not None and key in fingerprints:
+        if key in fingerprints:
             return fingerprints[key]
         with span("fingerprint"):
             value = _record_fingerprint(self, path) if record else _fingerprint(self, path, missing=missing)
-        if fingerprints is not None:
-            fingerprints[key] = value
+        fingerprints[key] = value
         return value
     # 요청 안에서만 재사용한다. 작업마다 get의 SQL·캐시 경로 검사를 반복하지 않는다.
     prefetched = {namespace: index.lookup(namespace, scope) for namespace in observed}
@@ -288,13 +288,9 @@ def _indexed_values(self, index, jobs, tenant, user_id, scope, *, fingerprints=N
         if source_observation is None:
             # 같은 조정 잠금 안에서 첫 참조를 검사한 원본은 이 요청 동안 다시 stat하지 않는다.
             # 휴지통에 넣거나 복원해도 카탈로그는 그대로이므로 표식의 부재까지 함께 관측한다.
-            if source_paths is not None and source_id in source_paths:
-                paths = source_paths[source_id]
-            else:
-                paths = (self.sources._catalog_path(source_id), trash.path(self.sources, source_id))
-                if source_paths is not None:
-                    source_paths[source_id] = paths
-            source_signature = canonical_json_hash([fingerprint(path, missing=True) for path in paths])
+            if source_id not in source_paths:
+                source_paths[source_id] = (self.sources._catalog_path(source_id), trash.path(self.sources, source_id))
+            source_signature = canonical_json_hash([fingerprint(path, missing=True) for path in source_paths[source_id]])
             source = cached("analysis_job_sources", source_id, source_signature, lambda: _source_basis(self, source_id))
             _cached_source(source)
         else:

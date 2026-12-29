@@ -954,7 +954,8 @@ async function verifyDocumentDrafts(): Promise<void> {
     return [f.targets(), f.uploads[0].target];
   })(window.__registrationFixture)`),
     [
-      ['guide-2.md'],
+      // 같은 원본으로 만든 문서는 번호를 붙이지 않고 이어 씁니다.
+      ['guide.md'],
       {
         sourceId: 'b'.repeat(32),
         expectedRegistrationRevision: 'e'.repeat(64),
@@ -1000,7 +1001,7 @@ async function verifyDocumentDrafts(): Promise<void> {
     await f.files.retry(second);
     return [before, f.targets()];
   })(window.__registrationFixture)`),
-    [['guide-2.md'], ['guide-2.md', 'guide-3.md']],
+    [['guide.md'], ['guide.md', 'guide-3.md']],
   );
 
   // 기본 이름과 번호 경로를 각각 기다리는 동안에는 수정할 수 없습니다.
@@ -2236,12 +2237,6 @@ async function verify(): Promise<void> {
   console.log(
     'PASS actual saved artifact preview/edit retention, personal scope before long text, desktop Markdown export available',
   );
-  for (let i = 0; i < 12; i++)
-    await operation('saveDocument', {
-      document: `target-${i}.md`,
-      content: `연결 대상 ${i}\n`,
-      expected_revision: null,
-    });
   await operation('saveDocument', {
     document: 'connection-index.md',
     content: Array.from(
@@ -2302,7 +2297,6 @@ async function verify(): Promise<void> {
     'PASS settings one-page sections, temporary runtime save and restart notice',
   );
   for (const route of [
-    'connections',
     'chat',
     'artifact',
     'register',
@@ -2312,6 +2306,12 @@ async function verify(): Promise<void> {
     await new Promise<void>((done: () => void): void => {
       setTimeout(done, 400);
     });
+    assert.ok(
+      await js(
+        `location.hash.startsWith('#/${route}') && !document.body.innerText.includes('없는 주소입니다')`,
+      ),
+      `${route} 화면이 열리지 않았습니다`,
+    );
     await capture(route + '-wide');
     window.setContentSize(480, 820);
     await capture(route + '-narrow');

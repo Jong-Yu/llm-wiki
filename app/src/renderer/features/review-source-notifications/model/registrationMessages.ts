@@ -77,6 +77,7 @@ type RegistrationStatusOptions = {
 const phaseMessages: Partial<Record<NonNullable<Phase>, string>> = {
   saving: '수정한 내용을 저장하고 있습니다…',
   confirming: '등록할 내용을 확인하고 있습니다…',
+  comparing: '저장할 문서와 바뀐 곳을 비교하고 있습니다…',
   continuing: '문서 등록을 이어가고 있습니다…',
   recovering: '개인 AI가 그림 속 문자를 복구하고 있습니다…',
 };

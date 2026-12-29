@@ -32,8 +32,7 @@ def preflight(value):
 
 
 def write(self, path, value):
-    # 직렬화한 실제 바이트 크기를 먼저 검사하고 기존 원자적 JSON 쓰기를 사용한다.
-    preflight(value)
+    # 파일을 건드리기 전에 직렬화한 크기를 검사하는 원자적 JSON 쓰기다.
     try:
         files.write_json(self.store, path, value)
     except SourceLimitError as error:
@@ -132,7 +131,7 @@ def validate_state(self, value, job_id, tenant, user_id):
             raise ValueError()
         limits.identifier(source["source_id"]); limits.identifier(source["source_version"])
         limits.revision(source["source_sha256"]); limits.revision(source["registration_revision"])
-        if type(source["size_bytes"]) is not int or not 0 <= source["size_bytes"] <= 20 * 1024 * 1024:
+        if type(source["size_bytes"]) is not int or not 0 <= source["size_bytes"] <= source_limits.MAX_SOURCE_BYTES:
             raise ValueError()
         validate_targets(self, [target["document"] for target in value["targets"]], value["outputs"])
         for target in value["targets"]:

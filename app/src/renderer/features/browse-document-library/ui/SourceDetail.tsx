@@ -13,21 +13,17 @@ import { availableExportFormats } from '@renderer/platform/fileExports';
 import { exportFormatSchema } from '@contracts/fileExports.contract';
 import type { ExportFormat } from '@contracts/fileExports.contract';
 import { sourceTitleKey, useRouteTitle } from '@renderer/shared/lib/routeTitle';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ChangeEvent, JSX } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import {
-  exportLinkedDocument,
-  readSourceDetail,
-  readSourceDocuments,
-} from '../api/sourceDetail.api';
+import { exportLinkedDocument } from '../api/sourceDetail.api';
 import type {
   SourceDetail as SourceDetailValue,
   LinkedSourceDocuments,
 } from '../api/sourceDetail.api';
 import { SourceVisualPreview } from './SourceVisualPreview';
 import { hasMaskMark } from '../model/maskMark';
-import { useLibrarySourcePreview } from '../model/useLibrarySourcePreview';
+import { useSourceDetail } from '../model/useSourceDetail';
 import { useSourceAnalysis } from '../model/useSourceAnalysis';
 import type { SourceAnalysisStarter } from '../model/documentLibrary.types';
 import {
@@ -70,15 +66,11 @@ export function SourceDetail({
   embedded,
 }: SourceDetailProps): JSX.Element {
   const [, setParameters] = useSearchParams();
-  const [detail, setDetail] = useState<SourceDetailValue | null>(null);
-  const [linked, setLinked] = useState<LinkedSourceDocuments | null>(null);
-  const [error, setError] = useState('');
-  const [loadingLinks, setLoadingLinks] = useState(false);
-  const [refresh, setRefresh] = useState(0);
+  const { detail, linked, error, loadingLinks, preview, reload, loadMore } =
+    useSourceDetail(sourceId, version);
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('md');
-  const preview = useLibrarySourcePreview();
   const aiRequired = useAiConnection().status === 'required';
   const analysis = useSourceAnalysis(
     detail?.scope ?? null,
@@ -91,79 +83,8 @@ export function SourceDetail({
     sourceTitleKey(sourceId),
     detail ? documentDisplayName(detail.item.title) : null,
   );
-  const generation = useRef(0);
-  const loadSource = useEffectEvent(async (request: number): Promise<void> => {
-    try {
-      const value = await readSourceDetail(sourceId, version);
-      if (request !== generation.current) return;
-      setDetail(value);
-      preview.open(value.item, value.scope);
-      const documents = await readSourceDocuments(value, null);
-      if (request === generation.current) setLinked(documents);
-    } catch (reason: unknown) {
-      if (request === generation.current) {
-        setDetail(null);
-        preview.close();
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : '원본을 확인하지 못했습니다.',
-        );
-      }
-    }
-  });
-  const clearSource = useEffectEvent((): void => {
-    setDetail(null);
-    setLinked(null);
-    setError('');
-    preview.close();
-    setRefresh((value: number): number => value + 1);
-  });
-  useEffect((): (() => void) => {
-    const request = ++generation.current;
-    void loadSource(request);
-    const invalidate = (): void => clearSource();
-    window.addEventListener('wiki-connection-changed', invalidate);
-    return (): void => {
-      generation.current += 1;
-      window.removeEventListener('wiki-connection-changed', invalidate);
-    };
-  }, [sourceId, version, refresh]);
-  /** 같은 원본 판본의 다음 문서 범위만 이어 읽습니다. */
-  async function loadMore(): Promise<void> {
-    if (!detail || !linked?.nextCursor || loadingLinks) return;
-    const request = generation.current;
-    setLoadingLinks(true);
-    try {
-      const next = await readSourceDocuments(detail, linked.nextCursor);
-      if (request === generation.current)
-        setLinked({
-          ...next,
-          documents: [...linked.documents, ...next.documents],
-          incomplete: next.incomplete || linked.omitted,
-          omitted: next.omitted || linked.omitted,
-        });
-    } catch (reason: unknown) {
-      if (request === generation.current)
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : '문서 목록을 확인하지 못했습니다.',
-        );
-    } finally {
-      if (request === generation.current) setLoadingLinks(false);
-    }
-  }
   const state = preview.state;
-  const selected = detail?.versions.versions.find(
-    (item: SourceDetailValue['versions']['versions'][number]): boolean =>
-      item.sourceVersion === detail.item.sourceVersion,
-  );
-  const progressPath =
-    analysisView?.progressPath ??
-    (analysisView?.jobId
-      ? `/documents?${new URLSearchParams({ jobId: analysisView.jobId })}`
-      : null);
+  const progressPath = analysisView?.progressPath ?? null;
   const firstLinked = linked?.documents[0];
   const exportFormats = availableExportFormats().filter(
     (item: ExportFormat): boolean => item in EXPORT_FORMAT_LABELS,
@@ -191,7 +112,7 @@ export function SourceDetail({
       exportFormat,
     );
     setExporting(false);
-    setExportMessage(result.message);
+    setExportMessage(result);
   }
   return (
     <section
@@ -200,10 +121,10 @@ export function SourceDetail({
     >
       {!embedded && (
         <HeaderActions>
-          {detail && analysisView?.progressPath && (
+          {progressPath && (
             <Link
               className={styles.primary}
-              to={analysisView.progressPath}
+              to={progressPath}
               state={{
                 workflowReturnTo: `/source?${new URLSearchParams({ sourceId, version })}`,
               }}
@@ -211,28 +132,18 @@ export function SourceDetail({
               작업 보기
             </Link>
           )}
-          {detail &&
-            analysisView?.kind === 'none' &&
-            !analysisView.progressPath && (
-              <Button
-                variant="primary"
-                type="submit"
+          {detail && analysisView?.kind === 'none' && (
+            <Button
+              variant="primary"
+              type="submit"
 
-                disabled={aiRequired}
-                onClick={(): void => {
-                  void analysis.start(detail.item);
-                }}
-              >
-                분석 시작
-              </Button>
-            )}
-          {detail && analysisView?.jobId && !analysisView.progressPath && (
-            <Link
-              className={styles.primary}
-              to={`/jobs?jobId=${encodeURIComponent(analysisView.jobId)}`}
+              disabled={aiRequired}
+              onClick={(): void => {
+                void analysis.start(detail.item);
+              }}
             >
-              작업 보기
-            </Link>
+              분석 시작
+            </Button>
           )}
         </HeaderActions>
       )}
@@ -254,12 +165,7 @@ export function SourceDetail({
             variant="surface"
             type="submit"
 
-            onClick={(): void => {
-              setError('');
-              setDetail(null);
-              preview.close();
-              setRefresh(refresh + 1);
-            }}
+            onClick={reload}
           >
             다시 확인
           </Button>
@@ -288,7 +194,7 @@ export function SourceDetail({
             <aside className={styles.sourceDetails} aria-label="원본 정보">
               <div className="grid gap-1">
                 <strong className="font-medium">
-                  {selected?.filename ?? detail.item.title}
+                  {detail.selected.filename ?? detail.item.title}
                 </strong>
                 <span className="text-sm text-muted-foreground">
                   {detail.item.format.toUpperCase()} ·{' '}
@@ -399,14 +305,12 @@ export function SourceDetail({
               </div>
               <div className="grid gap-1">
                 <span className="text-sm text-muted-foreground">등록</span>
-                {selected && (
-                  <time
-                    dateTime={selected.createdAt}
-                    title={formatTimestampWithZone(selected.createdAt)}
-                  >
-                    {versionTime(selected.createdAt)}
-                  </time>
-                )}
+                <time
+                  dateTime={detail.selected.createdAt}
+                  title={formatTimestampWithZone(detail.selected.createdAt)}
+                >
+                  {versionTime(detail.selected.createdAt)}
+                </time>
                 {analysisView?.label && <span>{analysisView.label}</span>}
                 {progressPath && (
                   <Link

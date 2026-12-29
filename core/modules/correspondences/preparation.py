@@ -121,11 +121,11 @@ def _prepared(owner, cid, raw, ledger, operation, change, ctx, *, validate=True)
     allow_missing = operation in {"review_undo", "policy_undo"} or (operation == "review" and change["action"] in {"reject", "defer"})
     complete = owner._complete(deps)
     if not complete and not allow_missing:
-        return plan, deps, None
+        return deps, None
     if validate and (operation == "policy" or (operation == "review" and change["action"] in {"accept", "edit"})):
         owner._validate_value(plan[3]["value"], ctx, cid)
     token = owner._token(cid, sha256(raw).hexdigest(), deps, "change", {"operation": operation, "change": change})
-    return plan, deps, token
+    return deps, token
 
 
 def prepare(owner, correspondence_id, operation, change):
@@ -137,7 +137,7 @@ def prepare(owner, correspondence_id, operation, change):
         raw, ledger = ctx.ledger(correspondence_id)
         if ledger is None:
             raise FileNotFoundError("Correspondence not found")
-        _, deps, token = owner._prepared(correspondence_id, raw, ledger, operation, change, ctx)
+        deps, token = owner._prepared(correspondence_id, raw, ledger, operation, change, ctx)
         complete = token is not None
         result = {"ok": True, "correspondence_id": correspondence_id, "correspondence_revision": sha256(raw).hexdigest(), "prepared_change": {"operation": operation, "change": change}, "payload_digest": _hash({"kind": "change", "payload": {"operation": operation, "change": change}}), "dependencies": deps, "access": deepcopy(owner.actor), "complete": complete, "truncated": False, "skipped": [] if complete else [{"reason": "missing_dependency"}]}
         if token is not None:

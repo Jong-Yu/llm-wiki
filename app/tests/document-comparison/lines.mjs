@@ -27,7 +27,8 @@ const cases = [
 let seed = 17;
 function random() {
   seed = (seed * 1664525 + 1013904223) >>> 0;
-  return seed;
+  // 아래쪽 비트는 몇 번 만에 되풀이되므로 위쪽만 쓴다.
+  return seed >>> 16;
 }
 const alphabet = ['a', 'b', ' ', '\t', '한', '😀', '\r', '\n'];
 for (let n = 0; n < 300; n++)
@@ -39,6 +40,8 @@ for (let n = 0; n < 300; n++)
       ).join(''),
     ),
   );
+// 비어 있지 않은 같은 글에서는 바뀐 곳이 나오지 않아야 한다.
+for (const [left] of cases.slice(-60)) cases.push([left, left]);
 for (const [left, right] of cases) {
   const result = compareLines(left, right);
   assert.equal(

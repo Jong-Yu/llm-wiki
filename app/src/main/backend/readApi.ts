@@ -284,6 +284,87 @@ function loginReadFailure(
   );
 }
 
+/** 상태 하나에 고정 코드별 안내가 있으면 그것을, 없으면 `*`의 안내를 씁니다. */
+const HTTP_FAILURES: Record<
+  number,
+  Record<string, { code?: string; message: string }>
+> = {
+  401: {
+    '*': {
+      code: 'unauthorized',
+      message: '개인 토큰이 올바르지 않거나 만료되었습니다.',
+    },
+  },
+  403: {
+    '*': {
+      code: 'forbidden',
+      message: '선택한 작업 공간의 자료를 조회할 권한이 없습니다.',
+    },
+  },
+  404: {
+    not_found: {
+      message: '문서를 찾을 수 없습니다. 목록을 새로 불러와 주세요.',
+    },
+  },
+  409: {
+    catalog_changed: {
+      message: '목록이 변경되었습니다. 첫 페이지부터 다시 불러와 주세요.',
+    },
+    '*': {
+      message: '작업 기준이 변경되었습니다. 현재 상태를 새로 확인해 주세요.',
+    },
+  },
+  413: {
+    document_too_large: {
+      message: '문서가 서버의 크기 제한을 초과했습니다.',
+    },
+  },
+  422: {
+    invalid_cursor: {
+      message:
+        '페이지 기준이 현재 조회 범위와 다릅니다. 첫 페이지부터 다시 불러와 주세요.',
+    },
+  },
+  503: {
+    storage_busy: {
+      message: '서버가 자료를 처리 중입니다. 잠시 후 다시 시도해 주세요.',
+    },
+    '*': {
+      code: 'access_unavailable',
+      message:
+        '서버의 권한 설정을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+    },
+  },
+};
+
+/** 실패 상태와 서버의 고정 코드만 사람이 읽을 안내로 바꿉니다. */
+function httpFailure(
+  status: number,
+  code: string | undefined,
+  traceId: string | undefined,
+): ApiFailure {
+  const known = HTTP_FAILURES[status];
+  // 서버가 보낸 코드가 객체의 기본 속성 이름이어도 항목으로 잘못 읽지 않게 합니다.
+  const failure =
+    known && code && Object.hasOwn(known, code) ? known[code] : known?.['*'];
+  return apiFailure(
+    failure?.code ?? code ?? (status === 409 ? 'conflict' : 'http_error'),
+    failure?.message ?? '서버에서 조회 요청을 처리하지 못했습니다.',
+    status,
+    traceId,
+  );
+}
+
+/** 응답을 받은 뒤의 실패입니다. 서버 연결 문제로 세지 않습니다. */
+const RESPONSE_FAILURES = new Map<string, string>(
+  Object.entries({
+    response_too_large: '서버 응답이 허용 크기를 초과했습니다.',
+    invalid_response: '서버가 올바른 JSON 응답을 보내지 않았습니다.',
+    source_mismatch:
+      '원본의 판본·크기·무결성을 확인할 수 없습니다. 목록을 새로 불러와 주세요.',
+  }),
+);
+
 /** main이 정한 API 주소로만 요청을 보내며 크기·시간·redirect 제한을 공유합니다. */
 async function readApi(
   url: string,
@@ -326,92 +407,18 @@ async function readApi(
         (code === 'access_code_required' || code === 'access_code_invalid')
       )
         return apiFailure(code, '접속 코드를 확인해 주세요.', 401, traceId);
-      if (response.status === 401)
-        return apiFailure(
-          'unauthorized',
-          '개인 토큰이 올바르지 않거나 만료되었습니다.',
-          401,
-          traceId,
-        );
-      if (response.status === 403)
-        return apiFailure(
-          'forbidden',
-          '선택한 작업 공간의 자료를 조회할 권한이 없습니다.',
-          403,
-          traceId,
-        );
-      if (response.status === 404 && code === 'not_found')
-        return apiFailure(
-          'not_found',
-          '문서를 찾을 수 없습니다. 목록을 새로 불러와 주세요.',
-          404,
-          traceId,
-        );
-      if (response.status === 413 && code === 'document_too_large')
-        return apiFailure(
-          'document_too_large',
-          '문서가 UTF-8 1 MiB 크기 제한을 초과했습니다.',
-          413,
-          traceId,
-        );
-      if (response.status === 409 && code === 'catalog_changed')
-        return apiFailure(
-          'catalog_changed',
-          '목록이 변경되었습니다. 첫 페이지부터 다시 불러와 주세요.',
-          409,
-          traceId,
-        );
-      if (response.status === 422 && code === 'invalid_cursor')
-        return apiFailure(
-          'invalid_cursor',
-          '페이지 기준이 현재 조회 범위와 다릅니다. 첫 페이지부터 다시 불러와 주세요.',
-          422,
-          traceId,
-        );
-      if (response.status === 503 && code === 'storage_busy')
-        return apiFailure(
-          'storage_busy',
-          '서버가 자료를 처리 중입니다. 잠시 후 다시 시도해 주세요.',
-          503,
-          traceId,
-        );
-      if (response.status === 503)
-        return apiFailure(
-          'access_unavailable',
-          '서버의 권한 설정을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.',
-          503,
-          traceId,
-        );
-      if (response.status === 409)
-        return apiFailure(
-          code ?? 'conflict',
-          '작업 기준이 변경되었습니다. 현재 상태를 새로 확인해 주세요.',
-          409,
-          traceId,
-        );
-      return apiFailure(
-        code ?? 'http_error',
-        '서버에서 조회 요청을 처리하지 못했습니다.',
-        response.status,
-        traceId,
-      );
+      return httpFailure(response.status, code, traceId);
     }
     return {
       ok: true,
       value: await decode(response),
     };
   } catch (error: unknown) {
+    const reason = error instanceof Error ? error.message : '';
+    const message = RESPONSE_FAILURES.get(reason);
     // 호출자가 직접 취소한 요청은 서버 문제가 아니므로 세지 않습니다.
-    if (!controller.signal.aborted) {
-      const body = error instanceof Error ? error.message : '';
-      if (
-        timeout.aborted ||
-        !['response_too_large', 'invalid_response', 'source_mismatch'].includes(
-          body,
-        )
-      )
-        recordServerFailure();
-    }
+    if (!controller.signal.aborted && (timeout.aborted || !message))
+      recordServerFailure();
     if (options.loginDiagnostics)
       return loginReadFailure(error, status, timeout.aborted);
     if (timeout.aborted)
@@ -419,21 +426,7 @@ async function readApi(
         'timeout',
         '서버 응답 시간이 초과되었습니다. 다시 시도해 주세요.',
       );
-    if (error instanceof Error && error.message === 'response_too_large')
-      return apiFailure(
-        'response_too_large',
-        '서버 응답이 허용 크기를 초과했습니다.',
-      );
-    if (error instanceof Error && error.message === 'invalid_response')
-      return apiFailure(
-        'invalid_response',
-        '서버가 올바른 JSON 응답을 보내지 않았습니다.',
-      );
-    if (error instanceof Error && error.message === 'source_mismatch')
-      return apiFailure(
-        'source_mismatch',
-        '원본의 판본·크기·무결성을 확인할 수 없습니다. 목록을 새로 불러와 주세요.',
-      );
+    if (message) return apiFailure(reason, message);
     return apiFailure(
       'network_error',
       '서버에 연결할 수 없습니다. 주소와 네트워크 상태를 확인해 주세요.',
@@ -532,11 +525,7 @@ export async function readApiPageBytes(
         throw new Error('source_mismatch');
       }
       const bytes = await responseBytes(response, 8 * 1024 * 1024);
-      if (
-        !Buffer.from(bytes.subarray(0, 8)).equals(
-          Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-        )
-      )
+      if (!sourceSignatureMatches('png', bytes))
         throw new Error('invalid_response');
       return bytes;
     },

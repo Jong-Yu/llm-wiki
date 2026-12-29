@@ -4,7 +4,6 @@ from collections import defaultdict
 from copy import deepcopy
 import math
 import re
-import unicodedata
 
 from core.common.json_codec import canonical_json_hash
 from core.common.read_index import read_index
@@ -13,10 +12,11 @@ from .concepts import ConceptStore
 from .contracts import MAX_QUESTION_DOCUMENTS
 from .index_refresh import refresh
 from .ontology_exploration_index import observations
-from .values import _authored_entities, _relation_creations
+from .references import _tokens
+from .values import _authored_entities, _normalized as folded, _relation_creations
 
 NAMESPACE = "question_grounding_v1"
-# 큰 문서의 본문 단어가 가나다순으로 잘리지 않게 문서당 단어·질문당 색인 행 상한을 넉넉히 둔다.
+# 큰 문서의 본문 단어가 가나다순으로 잘리지 않게 문서당 색인 단어 수와 질문당 검색 단어 수를 넉넉히 둔다.
 MAX_TERMS = 60000
 MAX_QUERY_TERMS = 128
 # 관계를 아직 뽑지 않았거나 다시 뽑아야 하는 문서도 본문은 읽고 찾는다. 빠진 자료로 세지 않는다(D-196).
@@ -25,10 +25,6 @@ GRAPH_NOT_READY = {"ontology_missing", "ontology_stale", "needs_reextraction"}
 RANKING_POLICY = "graph_and_body_bm25_interleaved_v1"
 PROJECTION_VERSION = 3
 STOP_WORDS = frozenset("an the is are of to in for and or what how does do can this that please 알려줘 무엇 어떻게 그리고 대한 대해 설명 해줘".split())
-
-
-def folded(value):
-    return unicodedata.normalize("NFKC", value).casefold()
 
 
 def mentions(surface, question):
@@ -108,7 +104,7 @@ def _project(owner, document):
     entry = capture.document(document, purpose="question_projection", required_by=["question"], full=True)
     snapshot = entry.get("snapshot") or {}
     source = entry.get("source") or {}
-    ref = {k: entry.get(k) for k in ("source_revision", "graph_revision", "review_revision", "history_revision", "state_revision")}
+    ref = _tokens(entry)
     rows, weights = [], {}
     # 본문은 복제하지 않고 후보 발견용 단어의 hash만 역색인한다.
     for word in terms(source.get("body", source.get("content", ""))):
@@ -246,12 +242,8 @@ def discover(store, actor, question, documents, required_documents, *, search_te
         body = _body_scores(postings, {m["owner"]: m.get("term_count", 0) for _, m in manifests.values()})
         body_ranked = sorted(set(scores) | set(documents),
             key=lambda doc: (-body.get(doc, 0.0), doc not in documents, doc))
-        merged = []
-        for graph_doc, body_doc in zip(ranked, body_ranked):
-            for doc in (graph_doc, body_doc):
-                if doc not in merged:
-                    merged.append(doc)
-        chosen = list(dict.fromkeys([*anchors, *merged]))[:limit]
+        interleaved = (doc for pair in zip(ranked, body_ranked) for doc in pair)
+        chosen = list(dict.fromkeys([*anchors, *interleaved]))[:limit]
         skipped = [*observed["skipped"], *(s for _, m in manifests.values() for s in m["skipped"])]
         limited = (len(query_terms) > MAX_QUERY_TERMS
                    or relation_limited or len(set([*anchors, *ranked])) > limit

@@ -9,11 +9,10 @@ from copy import deepcopy
 import math
 import re
 from threading import Lock
-import unicodedata
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.personal.web_evidence import WEB_SOURCE_FIELDS
-from .values import _authored_entities, _claim_origin, _relation_creations
+from .values import _authored_entities, _claim_origin, _normalized as _fold, _relation_creations
 
 
 MAX_RESPONSE_BYTES = 24 * 1024
@@ -50,10 +49,6 @@ def _integer(value, name, default, minimum, maximum):
     return value
 
 
-def _fold(value):
-    return unicodedata.normalize("NFKC", value).casefold()
-
-
 def _terms(query):
     return list(dict.fromkeys(re.findall(r"[\w-]+", _fold(query))))
 
@@ -70,13 +65,16 @@ def _strings(value):
             yield from _strings(item)
 
 
-def _score(value, query):
-    """서버 안의 문자열 발견이며 동의어·의미 관계를 추정하지 않는다."""
-    if not query:
-        return 1
-    folded = _fold(value if isinstance(value, str) else "\n".join(_strings(value)))
-    terms = _terms(query)
-    return sum(1 for term in terms if term in folded) + (len(terms) if _fold(query) in folded else 0)
+def _scorer(query):
+    """검색어를 한 번만 나눠 두고 값마다 점수를 낸다. 서버 안의 문자열 발견이며 동의어·의미 관계를 추정하지 않는다."""
+    phrase, terms = _fold(query), _terms(query)
+
+    def score(value):
+        if not query:
+            return 1
+        folded = _fold(value if isinstance(value, str) else "\n".join(_strings(value)))
+        return sum(term in folded for term in terms) + (len(terms) if phrase in folded else 0)
+    return score
 
 
 def _headings(lines):
@@ -206,7 +204,7 @@ def _split_lines(content):
 
 
 def _line_number(content, offset):
-    """offset 글자가 놓인 1부터 센 줄 번호. content[:offset]를 _split_lines로 나눈 결과와 같다.
+    """offset 글자가 놓인 1부터 센 줄 번호. offset 앞에 있는 줄바꿈 수에 1을 더한다.
 
     앞부분을 복사해 나누지 않고 줄바꿈(\r\n·\r·\n) 수만 센다. offset 바로 앞이 \r이고 그 자리가 \n이면
     잘린 앞부분에서처럼 \r 하나를 줄바꿈으로 센다.
@@ -402,15 +400,8 @@ def _section_window(lines, first, count):
     """요청한 줄을 모두 담은 채로, 가까운 상위 제목부터 시작하고 MIN_SECTION_LINES줄까지 넓힌 창을 돌려준다."""
     if count >= MIN_SECTION_LINES or first > len(lines):
         return first, count
-    last, start, level, fenced = first + count - 1, first, 7, False
-    headings = []
-    for number, line in enumerate(lines[:first], 1):
-        if _FENCE.match(line):
-            fenced = not fenced
-        heading = None if fenced else _HEADING.match(line)
-        if heading:
-            headings.append((number, len(heading[1])))
-    for number, depth in reversed(headings):
+    last, start, level = first + count - 1, first, 7
+    for number, depth, _ in reversed(_headings(lines[:first])):
         if last - number + 1 > MIN_SECTION_LINES:
             break
         if depth < level:
@@ -449,25 +440,27 @@ def _read_window(identifier, first, count, total_lines, candidates, cursor, item
                                 last + 1 if last < total_lines else None)}
 
 
-def _entity_context(entities, value):
+def _entity_context(entities, order, value):
+    """값이 가리키는 개체만 자료에 실린 순서대로 준다. order는 개체 ID의 순서다."""
     wanted = {value[key] for key in ("subject", "object") if isinstance(value.get(key), str)}
     provenance = value.get("provenance") or {}
     wanted.update(v for v in provenance.values() if isinstance(v, str))
     return [{key: deepcopy(entity[key]) for key in ("id", "type", "label", "context", "identifiers") if key in entity}
-            for key, entity in entities.items() if key in wanted]
+            for entity in (entities[key] for key in sorted(wanted & entities.keys(), key=order.__getitem__))]
 
 
 def _claim_items(identifier, material):
     knowledge, items = material["knowledge"], []
     entities = {e["id"]: e for e in knowledge.get("machine_graph", {}).get("entities", [])}
     entities.update({e["id"]: e for e in (knowledge.get("effective_graph") or {}).get("entities", [])})
+    order = {key: at for at, key in enumerate(entities)}
     events = {event["id"]: index for index, event in enumerate(knowledge.get("history", []), 1)}
     for index, claim in enumerate(knowledge.get("claims", []), 1):
         value = claim.get("value", {})
         item = {"kind": "claim", "material_id": identifier, "item_id": f"c{identifier[1:]}:{index}",
             "claim_id": claim["claim_id"], "collection": claim.get("collection"),
             "decision": claim.get("decision", "unreviewed"), "needs_review": claim.get("needs_review", True),
-            "source_value": deepcopy(value), "entities": _entity_context(entities, value),
+            "source_value": deepcopy(value), "entities": _entity_context(entities, order, value),
             "source_revision": material["source_revision"], "state_revision": knowledge["state_revision"]}
         if claim.get("reviewed_value") != value:
             item["reviewed_value"] = deepcopy(claim.get("reviewed_value"))
@@ -490,7 +483,7 @@ def _claim_items(identifier, material):
         value = relation.get("value", {})
         context = _authored_entities(relation, creations, entities)
         item = {"kind": "authored_relation", "material_id": identifier, "item_id": f"a{identifier[1:]}:{index}",
-                "value": deepcopy(relation), "entities": _entity_context(context, value),
+                "value": deepcopy(relation), "entities": _entity_context(context, {key: at for at, key in enumerate(context)}, value),
                 "origin": "independent_relation", "state_revision": knowledge["state_revision"],
                 "applicability_not_automatically_proven": relation.get("kind") == "policy"}
         if relation.get("event_id") in relation_events:
@@ -561,8 +554,9 @@ def _without_unset(value):
     return [_without_unset(item) for item in value] if isinstance(value, list) else value
 
 
-def _judgment_items(identifier, material):
+def _judgment_items(identifier, material, history):
     """작성 전에 모두 전달할 사람의 판단. 되돌리거나 새 판단으로 바뀐 이벤트는 현재 판단이 아니어서 뺀다.
+    history는 같은 자료의 _history_items 결과다.
 
     판단이 많아도 원문과 함께 한 번에 전달하도록 서버 내부 식별자와 겹치는 값은 뺀다. 관계의 주어·목적어·
     한정어, 고친 값, 이유는 그대로 두며 전체 기록은 claims·history 조회가 제공한다.
@@ -580,7 +574,7 @@ def _judgment_items(identifier, material):
                             for entity in item.get("entities", [])]
         items.append(item)
     linked = {item.get("review_evidence_id") for item in items}
-    for item in _history_items(identifier, material):
+    for item in history:
         if not (item["is_current_judgment"] or item["pending"]):
             continue
         item = _compact_review(item)
@@ -595,22 +589,28 @@ def _judgment_items(identifier, material):
     return [_without_unset(item) for item in items]
 
 
+def _judgments(identifier, material):
+    return _judgment_items(identifier, material, _history_items(identifier, material))
+
+
 def judgment_groups(basis):
     """현재 판단과 그 판단이 붙은 주장을 한 묶음씩 준다."""
     groups = {}
     for identifier, material in _selected_materials(basis, None):
         if identifier.startswith("d"):
-            for item in _judgment_items(identifier, material):
+            for item in _judgments(identifier, material):
                 groups.setdefault(item.get("review_evidence_id", item.get("evidence_id", item["item_id"])), []).append(item)
     return groups
 
 
 def judgment_counts(basis):
     """접수 때 고정할 판단 수. 읽는 쪽이 이 수와 대조해 빠진 판단이 있으면 멈춘다."""
-    materials = [(key, value) for key, value in _selected_materials(basis, None) if key.startswith("d")]
-    included = sum(len(_judgment_items(key, value)) for key, value in materials)
-    superseded = sum(not (item["is_current_judgment"] or item["pending"])
-                     for key, value in materials for item in _history_items(key, value))
+    included = superseded = 0
+    for identifier, material in _selected_materials(basis, None):
+        if identifier.startswith("d"):
+            history = _history_items(identifier, material)
+            included += len(_judgment_items(identifier, material, history))
+            superseded += sum(not (item["is_current_judgment"] or item["pending"]) for item in history)
     return {"records": included, "superseded_events": superseded}
 
 
@@ -674,6 +674,7 @@ def _read_evidence(basis, query, *, whole_window=False, section_window=False,
     offset = _integer(query.get("offset"), "offset", 0, 0, 1000000)
     limit = _integer(query.get("limit"), "limit", 5, 1, MAX_RESULTS)
     candidates, skipped, window = [], [], None
+    score = _scorer(text)
     for material_id, material in selected:
         if action in {"search", "read"}:
             lines = _lines(material["content"])
@@ -686,16 +687,16 @@ def _read_evidence(basis, query, *, whole_window=False, section_window=False,
             passages, omissions = _passages(material_id, material, first, min(len(lines), first + count - 1))
             # 검색은 인용할 수 없는 긴 줄을 몇 개만 알린다. 모두 적으면 안내만으로 응답 한도를 넘어 검색이 실패한다.
             skipped.extend(omissions[:max(0, MAX_SKIPPED_NOTES - len(skipped))] if action == "search" else omissions)
-            candidates.extend(item for item in passages if action == "read" or _score(item["text"], text))
+            candidates.extend(item for item in passages if action == "read" or score(item["text"]))
         else:
             values = {"claims": _claim_items, "history": _history_items,
-                      "judgments": _judgment_items}[action](material_id, material)
-            candidates.extend(item for item in values if _score(item, text))
+                      "judgments": _judgments}[action](material_id, material)
+            candidates.extend(item for item in values if score(item))
     places = None
     if action == "search" and text and question is not None:
         candidates, places = _question_ranked(candidates, text, question, selected, served)
     elif action == "search" and text:
-        candidates.sort(key=lambda item: -_score(item["text"], text))
+        candidates.sort(key=lambda item: -score(item["text"]))
     if offset > len(candidates):
         raise ValueError("Evidence page offset is outside the query result")
     result = {"kind": "question_evidence", "action": action, "items": [], "evidence_ids": [], "citations": [],
@@ -711,18 +712,10 @@ def _read_evidence(basis, query, *, whole_window=False, section_window=False,
     cursor = offset
     # 남은 절 안내가 들어갈 자리를 비워 둔다. 단락을 더 담는 것보다 뒤쪽 위치를 알리는 편이 낫다.
     budget = MAX_RESPONSE_BYTES - 512 - (MAX_UNSERVED_BYTES + 128 if places else 0)
-    if window is not None:
-        result["read_window"] = _read_window(*window, candidates, cursor, result["items"], skipped)
     if whole_window and action == "read" or action == "judgments":
         limit = max(limit, len(candidates))
     while cursor < len(candidates) and len(result["items"]) < limit:
-        item = deepcopy(candidates[cursor])
-        evidence_id = item.get("evidence_id", item.get("item_id"))
-        try:
-            citation = resolve_evidence_ids(basis, [evidence_id])[0]
-        except ValueError:
-            citation = None
-            item["citation_status"] = "no_exact_source_or_applicable_event"
+        evidence_id, item, citation = _cited_copy(basis, candidates[cursor])
         if citation is not None:
             item["evidence_id"] = evidence_id
         candidate = deepcopy(result)
@@ -757,21 +750,26 @@ def _read_evidence(basis, query, *, whole_window=False, section_window=False,
     return result
 
 
+def _cited_copy(basis, item):
+    """항목 사본에 고정 근거의 인용을 찾아 (근거 ID, 사본, 인용)으로 준다. 정확한 인용이 없으면 상태를 남긴다."""
+    item = deepcopy(item)
+    identifier = item.get("evidence_id", item.get("item_id"))
+    try:
+        return identifier, item, resolve_evidence_ids(basis, [identifier])[0]
+    except ValueError:
+        item["citation_status"] = "no_exact_source_or_applicable_event"
+        return identifier, item, None
+
+
 def _append_initial_group(basis, result, group, seen):
     candidate = deepcopy(result)
     pending = set()
     for item in group["items"]:
-        identifier = item.get("evidence_id", item.get("item_id"))
-        item_key = item.get("item_id", identifier)
+        item_key = item.get("item_id", item.get("evidence_id"))
         if item_key in seen or item_key in pending:
             continue
         pending.add(item_key)
-        item = deepcopy(item)
-        try:
-            citation = resolve_evidence_ids(basis, [identifier])[0]
-        except ValueError:
-            citation = None
-            item["citation_status"] = "no_exact_source_or_applicable_event"
+        identifier, item, citation = _cited_copy(basis, item)
         if citation is not None and identifier not in candidate["evidence_ids"]:
             item["evidence_id"] = identifier
             candidate["evidence_ids"].append(identifier)
@@ -783,7 +781,7 @@ def _append_initial_group(basis, result, group, seen):
 class _GroupCollector:
     """고정 근거에서 질문과 겹치는 관계·판단·원문 단락을 묶음으로 모은다."""
 
-    # 문서8개/고정 근거 크기 외에도 초기 조립 항목 수를 제한한다.
+    # 고정 근거의 문서 수·크기와 별개로 초기 조립 항목 수를 제한한다.
     MAX_RECORDS = 10000
 
     def __init__(self, question, review_item):
@@ -1047,11 +1045,9 @@ def lookup_evidence(basis, question):
     wanted = terms(question)
     overlap = overlap_counter(wanted)
     ranked, skipped, unmatched = [], [], 0
-    order = {}
     for position, (material_id, material) in enumerate(_materials(basis)):
         if not material_id.startswith("d"):
             continue
-        order[material_id] = position
         passages, limited = _passages(material_id, material, 1, len(_lines(material["content"])))
         skipped.extend({"document": material["document"], "start_line": item["start_line"],
                         "end_line": item["end_line"], "code": item["code"]} for item in limited)

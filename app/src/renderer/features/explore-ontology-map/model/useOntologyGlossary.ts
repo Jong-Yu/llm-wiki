@@ -5,7 +5,8 @@ import type {
 } from '@contracts/knowledge.contract';
 import type { OntologyGlossaryCard } from '@contracts/ontologyExploration.contract';
 import { loadOntologyGlossary } from '../api/ontologyExploration.api';
-import { invalidatesScope } from '../api/ontologyMap.api';
+import { scopeIdentity } from '../api/ontologyExploration.queries';
+import { invalidatesScope } from '../api/ontologyScope.api';
 import type {
   MapConcept,
   OntologyFailure,
@@ -47,11 +48,7 @@ export function useOntologyGlossary(
   const generation = useRef(0);
   const invalidateScope = useEffectEvent(onScopeInvalidated);
   const key = JSON.stringify([
-    scope?.connectionId,
-    scope?.userId,
-    scope?.tenant,
-    scope?.profileId,
-    scope?.accessRevision ?? scope?.policyRevision,
+    ...scopeIdentity(scope),
     document,
     entityId,
     stateRevision,

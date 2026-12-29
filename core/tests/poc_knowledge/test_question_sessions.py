@@ -13,8 +13,6 @@ from core.common.json_codec import canonical_json_hash
 from core.runtime.client_platform import private_directory
 
 CONVERSATION = uuid4().hex
-IDENTITY = dict(server="http://127.0.0.1:8766", tenant="team", user_id="alice", profile="default",
-                conversation_id=CONVERSATION)
 BASIS = {"scope": {"profile": {"profile_id": "default"}}, "documents": []}
 
 

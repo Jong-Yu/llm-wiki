@@ -147,6 +147,11 @@ def business_scope(value):
     if any(bound.astimezone(zone).utcoffset() != bound.utcoffset() for bound in (start, end)):
         raise CorrespondenceValidationError("period UTC offsets must agree with timezone")
 
+def anchors(value):
+    """검증을 마친 대응 값의 인용 전부: 두 끝점, 연결 근거 순서다."""
+    return [value["condition"], value["concept"], *value["basis"]["link_evidence"]]
+
+
 def value_schema(value, store, documents=None):
     # 대응 양 끝점·조건·연결 근거·참조의 전체 구조를 확인한다. 실제 인용/현재성 검사는 이후 evidence 단계에서 한다.
     fields(value, {"condition", "concept", "statement", "direction", "qualifiers", "business_scope", "basis", "references", "questions", "related_to"}, name="correspondence")

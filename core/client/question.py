@@ -15,10 +15,11 @@ import httpx2
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.client.analysis import _identifier, _private_directory, server_url
-from core.client.transport import AnalysisClientError, BUSY_PAUSES, storage_busy
+from core.client.transport import AnalysisClientError, connection_options, send_when_free
 from core.client.question_ai import AnswerPreview, assemble_question, answer_payload, question_answer_schema
 from core.client.question_commentary import QuestionCommentary
 from core.client.question_streaming import GroundedAnswerPreview
+from core.client.question_interaction import GROUNDED_CONTRACTS
 from core.client.question_sessions import QuestionSessions
 from core.client.supervision import supervise
 from core.client.ai.contracts import AIAdapterError
@@ -42,11 +43,7 @@ async def _call(http, method, path, body=None):
 
     저장소가 바쁘다는 응답은 아무것도 바뀌지 않은 것이므로 같은 요청을 간격을 늘려 다시 보낸다."""
     try:
-        for pause in (*BUSY_PAUSES, None):
-            response = await http.request(method, path, json=body)
-            if pause is None or not storage_busy(response):
-                break
-            await asyncio.sleep(pause)
+        response = await send_when_free(lambda: http.request(method, path, json=body))
     except asyncio.CancelledError:
         raise
     except Exception as error:
@@ -90,6 +87,13 @@ def _known_receipt(value, question_run_id, request_id, payload=None):
     return value
 
 
+def _template_reference(value):
+    """등록 양식의 id와 판본만 정해진 모양으로 들어 있는지 본다. 실제 존재는 확인하지 않는다."""
+    return (isinstance(value, dict) and set(value) == {"id", "revision"}
+            and isinstance(value["id"], str) and re.fullmatch(r"[0-9a-f]{32}", value["id"]) is not None
+            and isinstance(value["revision"], str) and re.fullmatch(r"[0-9a-f]{64}", value["revision"]) is not None)
+
+
 class _QuestionExecution:
     def __init__(self, http, *, base, tenant, directory, profile, on_event, cancel_event,
                  poll_seconds, heartbeat_seconds, session_root=None):
@@ -130,9 +134,7 @@ class _QuestionExecution:
 
     async def read_registered_template(self, reference):
         """Read the selected immutable template under the same profile and active run."""
-        if (not isinstance(reference, dict) or set(reference) != {"id", "revision"}
-                or not isinstance(reference["id"], str) or not re.fullmatch(r"[0-9a-f]{32}", reference["id"])
-                or not isinstance(reference["revision"], str) or not re.fullmatch(r"[0-9a-f]{64}", reference["revision"])
+        if (not _template_reference(reference)
                 or reference != self.state.get("record", {}).get("data", {}).get("template_ref")):
             raise QuestionClientError("question_input_mismatch")
         self.check_cancel()
@@ -252,39 +254,36 @@ class _QuestionExecution:
             options["session_id"] = session_id
         old_callback = getattr(adapter, "on_event", None)
         parameters = inspect.signature(adapter.run).parameters
-        if output_schema is not None and ("output_schema" in parameters or any(
-                parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())):
+        takes_any = any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+
+        def accepts(name):
+            return takes_any or name in parameters
+
+        if output_schema is not None and accepts("output_schema"):
             options["output_schema"] = output_schema
         if cache_prefix_characters is not None and getattr(adapter, "supports_cache_prefix", False):
             options["cache_prefix_characters"] = cache_prefix_characters
         state = self.state if isinstance(self.state, dict) else {}
         data = state.get("record", {}).get("data", {})
         contract = data.get("input_contract_version")
-        if (stream_answer and contract in {"personal-question-v5", "personal-question-v6"}
-                and data.get("template_ref") is None):
+        grounded = contract in GROUNDED_CONTRACTS
+        if stream_answer and grounded and data.get("template_ref") is None:
             preview = GroundedAnswerPreview(self.emit)
-            if ("stream_answer" in parameters or any(
-                    parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())):
+            if accepts("stream_answer"):
                 options["stream_answer"] = True
-        commentary = QuestionCommentary(self.emit) if contract in {"personal-question-v5", "personal-question-v6"} else None
+        commentary = QuestionCommentary(self.emit) if grounded else None
         callback = preview
         if commentary is not None:
             def callback(event):
                 commentary(event)
                 if preview is not None:
                     preview(event)
-        if (self.provider in {"codex", "claude"} and contract in {"personal-question-v5", "personal-question-v6"}
-                and ("question_profile" in parameters or any(
-                    value.kind == inspect.Parameter.VAR_KEYWORD for value in parameters.values()))):
+        if self.provider in {"codex", "claude"} and grounded and accepts("question_profile"):
             # 선택 조회 질문에만 호출별 안내를 적용한다.
             # 어댑터 모드나 전역 설정을 바꾸지 않는다.
             options["question_profile"] = True
-            ref = data.get("template_ref")
-            if (self.provider == "codex" and isinstance(ref, dict) and set(ref) == {"id", "revision"}
-                    and isinstance(ref["id"], str) and re.fullmatch(r"[0-9a-f]{32}", ref["id"])
-                    and isinstance(ref["revision"], str) and re.fullmatch(r"[0-9a-f]{64}", ref["revision"])
-                    and ("template_profile" in parameters or any(
-                        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()))):
+            if (self.provider == "codex" and _template_reference(data.get("template_ref"))
+                    and accepts("template_profile")):
                 options["template_profile"] = True
         if "on_event" in parameters:
             options["on_event"] = callback
@@ -304,7 +303,7 @@ class _QuestionExecution:
 
         세션은 어디까지나 비용 절감 수단이다. 대화 정본은 서버 기록이며 어떤 실패도 답변을 막지 않는다.
         """
-        if handoff.get("contract_version") in {"personal-question-v5", "personal-question-v6"}:
+        if handoff.get("contract_version") in GROUNDED_CONTRACTS:
             from .question_grounding import run_grounded_model
             if self.provider == "codex":
                 return await run_grounded_model(self, adapter, handoff, select_tools=True)
@@ -603,6 +602,5 @@ async def run_question(*, base_url, tenant, token, work_dir, question_run_id=Non
         adapter=adapter, reclaim=reclaim, cancel=cancel, receipt_request_id=receipt_request_id)
     if http is not None:
         return await _QuestionExecution(http, **options).execute(**arguments)
-    async with httpx2.AsyncClient(base_url=base + "/", headers={"Authorization": "Bearer " + token},
-            timeout=15, trust_env=False, follow_redirects=False) as connection:
+    async with httpx2.AsyncClient(**connection_options(base, token)) as connection:
         return await _QuestionExecution(connection, **options).execute(**arguments)

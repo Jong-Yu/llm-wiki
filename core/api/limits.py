@@ -11,9 +11,14 @@ from core.api.errors import error_response
 MAX_QUERY_BYTES = 32768
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 _ORIGINAL_DOWNLOAD = re.compile(r"/api/v1/tenants/[a-z][a-z0-9_-]{0,63}/sources/[0-9a-f]{32}/versions/[0-9a-f]{32}/file")
-_ARTIFACT_DOWNLOAD = re.compile(r"/api/v1/tenants/[a-z][a-z0-9_-]{0,63}/extractions/[0-9a-f]{32}/artifacts/[0-9a-f]{32}")
 _TEMPLATE_DOWNLOAD = re.compile(r"/api/v1/tenants/[a-z][a-z0-9_-]{0,63}/templates/[0-9a-f]{32}/versions/[0-9a-f]{64}/file")
 _TEMPLATE_RENDER = re.compile(r"/api/v1/tenants/[a-z][a-z0-9_-]{0,63}/templates/[0-9a-f]{32}/versions/[0-9a-f]{64}/render")
+
+
+def _uncached(message):
+    """응답 시작 메시지의 캐시 지시를 no-store 하나로 바꾼 새 메시지를 만든다."""
+    return {**message, "headers": [*(item for item in message["headers"] if item[0].lower() != b"cache-control"),
+                                   (b"cache-control", b"no-store")]}
 
 
 class ReadApiLimits:
@@ -49,14 +54,13 @@ class ReadApiLimits:
 
         async def uncached_send(message):
             if message["type"] == "http.response.start":
-                message = {**message, "headers": [*(item for item in message["headers"] if item[0].lower() != b"cache-control"),
-                                                   (b"cache-control", b"no-store")]}
+                message = _uncached(message)
             await send(message)
 
         if ((scope["method"] == "GET" and (_ORIGINAL_DOWNLOAD.fullmatch(scope["path"])
-                or _ARTIFACT_DOWNLOAD.fullmatch(scope["path"]) or _TEMPLATE_DOWNLOAD.fullmatch(scope["path"])))
+                or _TEMPLATE_DOWNLOAD.fullmatch(scope["path"])))
                 or (scope["method"] == "POST" and _TEMPLATE_RENDER.fullmatch(scope["path"]))):
-            # 원본/산출물은 별도20MiB·무결성 검사를 거쳐 전송한다. JSON16MiB와 분리한다.
+            # 원본·템플릿 파일은 별도 크기·무결성 검사를 거쳐 전송한다. JSON 16 MiB와 분리한다.
             await self.app(scope, receive, uncached_send)
             return
 
@@ -64,8 +68,7 @@ class ReadApiLimits:
         async def capture(message):
             nonlocal size, exceeded
             if message["type"] == "http.response.start":
-                message = {**message, "headers": [*(item for item in message["headers"] if item[0].lower() != b"cache-control"),
-                                                   (b"cache-control", b"no-store")]}
+                message = _uncached(message)
             elif message["type"] == "http.response.body":
                 size += len(message.get("body", b""))
             if size > MAX_RESPONSE_BYTES:

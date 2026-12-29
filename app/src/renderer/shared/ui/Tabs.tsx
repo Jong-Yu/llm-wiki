@@ -10,7 +10,6 @@ type TabItem = {
   id: string;
   label: ReactNode;
   content: ReactNode;
-  disabled?: boolean;
 };
 
 type TabsProps = {
@@ -19,7 +18,6 @@ type TabsProps = {
   onValueChange: (value: string) => void;
   items: readonly TabItem[];
   className?: string;
-  activationMode?: 'manual' | 'automatic';
 };
 
 /**
@@ -32,13 +30,12 @@ export function Tabs({
   onValueChange,
   items,
   className,
-  activationMode = 'manual',
 }: TabsProps): JSX.Element {
   return (
     <KitTabs
       value={value}
       onValueChange={onValueChange}
-      activationMode={activationMode}
+      activationMode="manual"
       className={['flex min-h-0 min-w-0 flex-col', className]
         .filter(Boolean)
         .join(' ')}
@@ -48,7 +45,6 @@ export function Tabs({
           <TabsTrigger
             key={item.id}
             value={item.id}
-            disabled={item.disabled}
             // Radix는 마우스 누름에서 고릅니다. 보조기기·스크립트의 click만으로도 고르게 합니다.
             onClick={(): void => {
               if (item.id !== value) onValueChange(item.id);

@@ -105,7 +105,7 @@ def span(stage):
     finally:
         if metrics is not None and started is not None:
             try:
-                metrics.stage(_label(stage, STAGES), perf_counter() - started)
+                metrics.stage(stage, perf_counter() - started)
             except Exception:
                 pass
 
@@ -115,7 +115,7 @@ def increment(counter, amount=1):
     try:
         metrics = _CURRENT.get()
         if metrics is not None and type(amount) is int and 0 <= amount <= _MAX_COUNT:
-            metrics.increment(_label(counter, COUNTERS), amount)
+            metrics.increment(counter, amount)
     except Exception:
         pass
 
@@ -125,7 +125,6 @@ def cache_event(outcome, reason=None):
     try:
         metrics = _CURRENT.get()
         if metrics is not None:
-            selected = _label(outcome, {"hit", "miss", "fallback"})
-            metrics.cache_event(selected, reason if type(reason) is str and reason in CACHE_REASONS else "unknown")
+            metrics.cache_event(outcome, reason)
     except Exception:
         pass

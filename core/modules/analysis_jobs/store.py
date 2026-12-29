@@ -54,6 +54,11 @@ class JobStore:
         from .registration import create
         return create(self, **kwargs)
 
+    def registration_preview(self, **kwargs):
+        """등록이 새 문서인지, 같은 원본의 문서를 이어 쓰는 것인지와 바뀔 곳을 저장 없이 알려 준다."""
+        from .document_update import preview
+        return preview(self, **kwargs)
+
     def job_root(self, job_id):
         """소유 확인/생성으로 이미 선택한 경로만 사용한다. 다른 개인 폴더는 검색하지 않는다."""
         from .contracts import identifier

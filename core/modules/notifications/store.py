@@ -6,7 +6,6 @@ references, page decisions and execution grants are copied here, never source te
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from heapq import nsmallest
-import base64
 import json
 import os
 import re
@@ -21,15 +20,11 @@ from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 from core.modules.analysis_plans.corrections import target, target_key, review_targets, selection_revision
+from . import inbox
+from .inbox import identity
 
-READ_RETENTION_DAYS = 7
-MAX_TIDY_PER_LIST = 500
 MAX_DETAIL_BYTES = 8 * 1024 * 1024 - 16384
 SOURCE_KEYS = ('source_id', 'source_version', 'source_sha256', 'registration_revision')
-
-
-def identity(*values):
-    return canonical_json_hash(list(values))[:32]
 
 
 def claim_expiry(execution):
@@ -146,7 +141,7 @@ class NotificationStore:
         return json.loads(row['value'])
 
     def _changed(self, db):
-        return db.execute('INSERT INTO changes(tenant,user_id,profile) VALUES(?,?,?)', self.scope).lastrowid
+        return inbox.record_change(db, self.scope)
 
     def _put(self, db, value):
         value.pop('revision', None)
@@ -158,7 +153,17 @@ class NotificationStore:
                    (*self.scope, value['workflow_id'], execution.get('job_id'), value['state'], json.dumps(value)))
         db.execute('UPDATE notifications SET change_sequence=? WHERE tenant=? AND user_id=? AND profile=? AND workflow_id=?',
                    (self._changed(db), *self.scope, value['workflow_id']))
-        return value
+
+    def _receipt(self, db, request_id, digest):
+        """같은 요청의 영수증. 같은 번호로 다른 내용을 보냈으면 거부한다."""
+        row = db.execute('SELECT * FROM requests WHERE tenant=? AND user_id=? AND profile=? AND request_id=?',
+                         (*self.scope, request_id)).fetchone()
+        if row and row['payload_hash'] != digest:
+            raise JobConflictError('request_conflict')
+        return row
+
+    def _record_request(self, db, request_id, digest, response='{}'):
+        db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?)', (*self.scope, request_id, digest, response))
 
     def _event(self, db, workflow, kind, event_id, *, timestamp=None, notify=False, origin='server', details=None):
         created = timestamp or self.now()
@@ -188,21 +193,20 @@ class NotificationStore:
             'conversions', reference['conversion_id'], reference['conversion_revision'])
         return dict(manifest=manifest, revision=revision, components=components)
 
-    def _basis_reason(self, value, *, source=True, db=None, cache=None):
+    def _basis_reason(self, value, *, db, cache=None):
         """Observe only current source/head metadata, without scanning old reports."""
         if value.get('blocked_reason'):
             return value['blocked_reason']
         cache = {} if cache is None else cache
-        if source:
-            key = ('source', canonical_json_hash(value['source_ref']))
-            if key not in cache:
-                try:
-                    self._source(value['source_ref'])
-                    cache[key] = None
-                except (FileNotFoundError, JobConflictError):
-                    cache[key] = 'source_changed'
-            if cache[key]:
-                return cache[key]
+        key = ('source', canonical_json_hash(value['source_ref']))
+        if key not in cache:
+            try:
+                self._source(value['source_ref'])
+                cache[key] = None
+            except (FileNotFoundError, JobConflictError):
+                cache[key] = 'source_changed'
+        if cache[key]:
+            return cache[key]
         if value['conversion_ref']:
             # This tiny publication pointer is written before the report. Even if
             # SQLite delivery is down/backlogged, a newer published report blocks
@@ -229,25 +233,27 @@ class NotificationStore:
                     if newer['source_ref'] == value['source_ref']:
                         return 'report_changed'
                     break
-            if db is not None:
-                head = db.execute('SELECT conversion_id FROM conversion_heads WHERE tenant=? AND user_id=? AND profile=? '
-                    'AND source_id=? AND source_version=?', (*self.scope, value['source_ref']['source_id'], value['source_ref']['source_version'])).fetchone()
-                if head and head['conversion_id'] != value['conversion_ref']['conversion_id']:
-                    return 'report_changed'
+            head = db.execute('SELECT conversion_id FROM conversion_heads WHERE tenant=? AND user_id=? AND profile=? '
+                'AND source_id=? AND source_version=?', (*self.scope, value['source_ref']['source_id'], value['source_ref']['source_version'])).fetchone()
+            if head and head['conversion_id'] != value['conversion_ref']['conversion_id']:
+                return 'report_changed'
         return None
 
-    def _check(self, value, *, source=True, db=None):
+    def _check(self, value, *, db):
+        """현재 권한·원본·보고 기준을 대조하고, 읽은 변환 보고를 같은 잠금 안에서 쓰도록 돌려준다."""
         records.check_access(value['actor'], self.actor)
         if value['actor']['profile_id'] != self.actor['profile_id']:
             raise JobConflictError('access_basis_changed')
-        reason = self._basis_reason(value, source=source, db=db)
+        reason = self._basis_reason(value, db=db)
         if reason:
             raise JobConflictError('source_basis_changed' if reason == 'source_changed' else 'conversion_basis_changed',
                                    blocked_reason=reason)
-        if value['conversion_ref']:
-            report = self._conversion(value['conversion_ref'])
-            if report['manifest']['source_ref'] != value['source_ref']:
-                raise JobConflictError('conversion_basis_changed')
+        if not value['conversion_ref']:
+            return None
+        report = self._conversion(value['conversion_ref'])
+        if report['manifest']['source_ref'] != value['source_ref']:
+            raise JobConflictError('conversion_basis_changed')
+        return report
 
     def _obsolete(self, db, value, reason):
         """Keep the approval and decision history; withdraw only an unstarted request."""
@@ -308,8 +314,9 @@ class NotificationStore:
         selected = review_targets(report['manifest'], report['components'])
         if not selected or any('whole_document' in item for item in selected):
             return
-        from core.modules.analysis_plans.corrections import needs_input
-        pages = [dict(item, state='pending', input_required=needs_input(report, item)) for item in selected]
+        from core.modules.analysis_plans.corrections import inputs_required
+        pages = [dict(item, state='pending', input_required=required)
+                 for item, required in zip(selected, inputs_required(report, selected))]
         value.update(pages=pages, updated_at=self.now())
         self._put(db, value)
         self._event(db, value, 'review_targets_updated', identity(value['workflow_id'], 'review_targets_updated'),
@@ -318,7 +325,7 @@ class NotificationStore:
     def _new(self, workflow_id, source_ref, conversion_ref, title, pages, target=None):
         now = self.now()
         return dict(workflow_id=workflow_id, source_ref=source_ref, conversion_ref=conversion_ref,
-                    title=title, pages=[dict(**(dict(page=page) if isinstance(page, int) else page), state='pending') for page in pages],
+                    title=title, pages=[dict(page, state='pending') for page in pages],
                     state='review' if pages else 'running', target_document=target,
                     actor=self.actor, approval=None, execution=None,
                     resume_request_id=identity('resume', *self.scope, workflow_id), created_at=now, updated_at=now)
@@ -332,8 +339,8 @@ class NotificationStore:
             pages = [unit_target(unit) for unit in manifest['units']]
         if not pages:
             raise JobValidationError('This report requires file, environment, or interrupted-conversion recovery.')
-        from core.modules.analysis_plans.corrections import needs_input
-        pages = [dict(item, input_required=needs_input(report, item)) for item in pages]
+        from core.modules.analysis_plans.corrections import inputs_required
+        pages = [dict(item, input_required=required) for item, required in zip(pages, inputs_required(report, pages))]
         with self.database() as db:
             try:
                 value = self._get(db, reference['conversion_id'])
@@ -372,7 +379,7 @@ class NotificationStore:
             return value
 
     def _target(self, value):
-        records.validate_targets(type('TargetStore', (), {'store': self.store})(), [value], ['wiki'])
+        records.validate_targets(self, [value], ['wiki'])
         return value
 
     def create(self, body, authorize):
@@ -382,18 +389,14 @@ class NotificationStore:
             self.reconcile_locked()
             digest = canonical_json_hash(payload)
             with self.database() as db:
-                previous = db.execute('SELECT * FROM requests WHERE tenant=? AND user_id=? AND profile=? AND request_id=?',
-                    (*self.scope, body.request_id)).fetchone()
-                if previous:
-                    if previous['payload_hash'] != digest:
-                        raise JobConflictError('request_conflict')
+                if self._receipt(db, body.request_id, digest):
                     return dict(workflow=self._get(db, payload['conversion_ref']['conversion_id']), replayed=True)
             report = self._conversion(payload['conversion_ref'])
             if report['manifest']['source_ref'] != payload['source_ref']:
                 raise JobConflictError('conversion_basis_changed')
             value = self.ensure_locked(payload['conversion_ref'], title=payload['title'], target=payload.get('target_document'))
             with self.database() as db:
-                db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?)', (*self.scope, body.request_id, digest, '{}'))
+                self._record_request(db, body.request_id, digest)
             return dict(workflow=value, replayed=False)
 
     def detail(self, workflow_id, *, include_content=True):
@@ -447,11 +450,10 @@ class NotificationStore:
             self.reconcile_locked()
             with self.database() as db:
                 value = self._get(db, workflow_id)
-                self._check(value, db=db)
+                report = self._check(value, db=db)
             if value['revision'] != query.expected_revision:
                 raise JobConflictError('conflict', current_revision=value['revision'])
             selected_target = target(query)
-            report = self._conversion(value['conversion_ref'])
             correction_ref = None
             if selected_target.get('whole_document'):
                 units, parts = report['manifest']['units'], report['components']
@@ -495,7 +497,7 @@ class NotificationStore:
         if len(canonical_json_bytes(result)) > MAX_DETAIL_BYTES:
             raise InputLimitError('The page review response exceeds its byte limit; no text was truncated.')
 
-    def _correct(self, db, value, body, authorize):
+    def _correct(self, db, value, body, report, authorize):
         """새 본문을 먼저 불변 공개하고 같은 DB 트랜잭션에서 확인 전 참조를 연결한다."""
         from core.modules.analysis_plans.store import PlanStore, stable_id
         from core.modules.analysis_plans import corrections
@@ -503,7 +505,6 @@ class NotificationStore:
             raise JobConflictError('approval_already_final')
         selected_target = target(body)
         key = target_key(selected_target)
-        report = self._conversion(value['conversion_ref'])
         if not report['manifest']['complete'] and not review_targets(report['manifest'], report['components']):
             raise JobValidationError('The original conversion requires recovery before content selection.')
         bound = corrections.binding(report, selected_target)
@@ -522,7 +523,7 @@ class NotificationStore:
                          correction_ref=dict(correction_id=stable_id('corrections', *self.scope[:2], body.request_id),
                                              correction_revision='0' * 64))
         selected.append(candidate)
-        corrections.effective_parts(report, selected)
+        corrections.effective_units(report, selected)
         events = [json.loads(row['value']) for row in db.execute(
             'SELECT value FROM events WHERE tenant=? AND user_id=? AND profile=? AND workflow_id=? ORDER BY rowid',
             (*self.scope, value['workflow_id']))]
@@ -549,8 +550,9 @@ class NotificationStore:
         else:
             pages = value['pages']
             if any(item.get('whole_document') and item.get('correction_ref') for item in pages):
-                pages = [dict(**item, state='pending', input_required=corrections.needs_input(report, item))
-                         for item in review_targets(report['manifest'], report['components'])]
+                items = review_targets(report['manifest'], report['components'])
+                pages = [dict(**item, state='pending', input_required=required)
+                         for item, required in zip(items, corrections.inputs_required(report, items))]
             found = any(target_key(item) == key for item in pages)
             value['pages'] = [dict(item, state='pending', correction_ref=reference, input_required=False)
                              if target_key(item) == key else item for item in pages]
@@ -561,115 +563,32 @@ class NotificationStore:
     def list(self, *, filter='all', limit=30, cursor=None, after_seq=None, after_change_seq=None):
         if filter not in ('all', 'unread', 'approval') or not 1 <= limit <= 100:
             raise JobValidationError('Invalid notification filter or limit.')
-        before = 2**63 - 1
-        if cursor:
-            try:
-                decoded = json.loads(base64.urlsafe_b64decode(cursor + '=' * (-len(cursor) % 4)))
-                if decoded['scope'] != identity(*self.scope, filter) or type(decoded['before']) is not int:
-                    raise ValueError()
-                before = decoded['before']
-            except (ValueError, KeyError, TypeError):
-                raise JobValidationError('Invalid notification cursor.') from None
+        before = inbox.read_cursor(cursor, self.scope, filter)
         with self.sources._coordination_lock(create=True):
             self.reconcile_locked()
             with self.database() as db:
-                self._tidy_read(db)
-                visible = (' AND NOT EXISTS (SELECT 1 FROM notification_dismissals d WHERE '
-                           'd.tenant=notifications.tenant AND d.user_id=notifications.user_id '
-                           'AND d.profile=notifications.profile AND d.notification_id=notifications.notification_id)')
-                clause = " AND read_at IS NULL" if filter == 'unread' else " AND kind='approval_required' AND workflow_id IN (SELECT workflow_id FROM workflows WHERE tenant=? AND user_id=? AND profile=? AND state='review')" if filter == 'approval' else ''
-                rows = db.execute('SELECT * FROM notifications WHERE tenant=? AND user_id=? AND profile=? '
-                                  'AND sequence<? AND sequence>? AND change_sequence>?' + visible + clause + ' ORDER BY sequence DESC LIMIT ?',
-                                  (*self.scope, before, after_seq or 0, after_change_seq or 0, *(self.scope if filter == 'approval' else ()), limit + 1)).fetchall()
-                counts = db.execute('SELECT count(*) AS total, coalesce(sum(read_at IS NULL),0) AS unread '
-                                    'FROM notifications WHERE tenant=? AND user_id=? AND profile=?' + visible,
-                                    self.scope).fetchone()
-                approvals = db.execute("SELECT count(DISTINCT workflow_id) FROM notifications WHERE tenant=? AND user_id=? AND profile=? "
-                                       "AND kind='approval_required'" + visible + " AND workflow_id IN (SELECT workflow_id FROM workflows "
-                                       "WHERE tenant=? AND user_id=? AND profile=? AND state='review')", (*self.scope, *self.scope)).fetchone()[0]
-                latest = db.execute('SELECT coalesce(max(sequence),0) FROM notifications WHERE tenant=? AND user_id=? '
-                                    'AND profile=?', self.scope).fetchone()[0]
-                latest_change = db.execute('SELECT coalesce(max(sequence),0) FROM changes WHERE tenant=? AND user_id=? AND profile=?', self.scope).fetchone()[0]
-                # Incremental consumers must replace their list when a previously
-                # visible item was dismissed; absence alone cannot remove a cache row.
-                refresh_required = after_change_seq is not None and db.execute(
-                    'SELECT 1 FROM notifications n JOIN notification_dismissals d '
-                    'ON d.tenant=n.tenant AND d.user_id=n.user_id AND d.profile=n.profile '
-                    'AND d.notification_id=n.notification_id WHERE n.tenant=? AND n.user_id=? '
-                    'AND n.profile=? AND n.change_sequence>? LIMIT 1',
-                    (*self.scope, after_change_seq)).fetchone() is not None
-                items = []
-                for row in rows[:limit]:
-                    current = self._get(db, row['workflow_id'])
-                    items.append(dict(json.loads(row['value']), read_at=row['read_at'], sequence=row['sequence'], change_sequence=row['change_sequence'],
-                                      state=current['state'], title=current['title'],
-                                      **({'blocked_reason': current['blocked_reason']} if current.get('blocked_reason') else {})))
-                next_cursor = None if len(rows) <= limit else base64.urlsafe_b64encode(json.dumps(
-                    dict(scope=identity(*self.scope, filter), before=rows[limit - 1]['sequence'])).encode()).decode().rstrip('=')
-                return dict(items=items, next_cursor=next_cursor, total_count=counts['total'], unread_count=counts['unread'],
-                            approval_count=approvals, latest_sequence=latest, latest_change_sequence=latest_change,
-                            refresh_required=refresh_required)
-
-    def _tidy_read(self, db):
-        """읽은 지 7일이 지난 소식을 목록에서 뺀다. 원래 알림·작업은 그대로 두고 지운 표시만 더한다.
-
-        아직 내용 확인을 기다리는 등록 알림은 읽었어도 남긴다(할 일과 어긋나지 않게).
-        """
-        limit = self.clock().astimezone(timezone.utc) - timedelta(days=READ_RETENTION_DAYS)
-        rows = db.execute(
-            'SELECT n.notification_id, n.read_at FROM notifications n WHERE n.tenant=? AND n.user_id=? AND n.profile=? '
-            'AND n.read_at IS NOT NULL AND n.read_at<? AND NOT EXISTS (SELECT 1 FROM notification_dismissals d WHERE d.tenant=n.tenant '
-            'AND d.user_id=n.user_id AND d.profile=n.profile AND d.notification_id=n.notification_id) '
-            "AND NOT (n.kind='approval_required' AND n.workflow_id IN (SELECT workflow_id FROM workflows "
-            "WHERE tenant=? AND user_id=? AND profile=? AND state='review')) ORDER BY n.sequence LIMIT ?",
-            (*self.scope, limit.isoformat(), *self.scope, MAX_TIDY_PER_LIST)).fetchall()
-        expired = []
-        for row in rows:
-            try:
-                moment = datetime.fromisoformat(row['read_at'])
-            except (TypeError, ValueError):
-                continue
-            if moment.tzinfo is not None and moment < limit:
-                expired.append(row['notification_id'])
-        if not expired:
-            return 0
-        now, change = self.now(), self._changed(db)
-        for identifier in expired:
-            db.execute('INSERT OR IGNORE INTO notification_dismissals VALUES (?,?,?,?,?)', (*self.scope, identifier, now))
-            db.execute('UPDATE notifications SET change_sequence=? WHERE tenant=? AND user_id=? AND profile=? '
-                       'AND notification_id=?', (change, *self.scope, identifier))
-        return len(expired)
+                box = inbox.Inbox(db, self.scope, self.clock)
+                box.tidy_read()
+                return box.page(filter, limit, before, after_seq, after_change_seq, lambda identifier: self._get(db, identifier))
 
     def read_flags(self, body, authorize):
-        with self.sources._coordination_lock(create=True):
-            records.authorized(authorize, *self.scope[:2])
-            with self.database() as db:
-                updated = 0
-                for identifier in set(body.notification_ids):
-                    limits.identifier(identifier)
-                    updated += db.execute('UPDATE notifications SET read_at=?,change_sequence=? WHERE tenant=? AND user_id=? AND profile=? '
-                                          'AND notification_id=?', (self.now() if body.read else None, self._changed(db), *self.scope, identifier)).rowcount
-                return dict(updated=updated)
+        with self._inbox(authorize) as box:
+            return dict(updated=box.mark(set(body.notification_ids), body.read))
 
     def dismiss(self, body, authorize):
         """Hide personal inbox entries while preserving original events and work."""
         identifiers = set(body.notification_ids)
         for identifier in identifiers:
             limits.identifier(identifier)
+        with self._inbox(authorize) as box:
+            return dict(updated=box.dismiss(identifiers))
+
+    @contextmanager
+    def _inbox(self, authorize):
         with self.sources._coordination_lock(create=True):
             records.authorized(authorize, *self.scope[:2])
             with self.database() as db:
-                updated = 0
-                for identifier in identifiers:
-                    inserted = db.execute('INSERT OR IGNORE INTO notification_dismissals '
-                        'SELECT tenant,user_id,profile,notification_id,? FROM notifications '
-                        'WHERE tenant=? AND user_id=? AND profile=? AND notification_id=?',
-                        (self.now(), *self.scope, identifier)).rowcount
-                    if inserted:
-                        db.execute('UPDATE notifications SET change_sequence=? WHERE tenant=? AND user_id=? '
-                                   'AND profile=? AND notification_id=?', (self._changed(db), *self.scope, identifier))
-                        updated += inserted
-                return dict(updated=updated)
+                yield inbox.Inbox(db, self.scope, self.clock)
 
     @staticmethod
     def _request_payload(operation, body):
@@ -689,7 +608,7 @@ class NotificationStore:
                 payload['correction_refs'] = [dict(**target(item), correction_ref=item['correction_ref']) for item in payload['correction_refs']]
         return payload
 
-    def _apply_pages(self, value, body):
+    def _apply_pages(self, value, body, report):
         """쪽별 확인 결과를 반영한다. 보고 있던 수정본이 바뀌었거나 읽지 못한 쪽은 승인할 수 없다."""
         if value['state'] != 'review':
             raise JobConflictError('approval_already_final')
@@ -697,19 +616,20 @@ class NotificationStore:
         if len(decisions) != len(body.decisions) or set(decisions) - {target_key(p) for p in value['pages']}:
             raise JobValidationError('Only distinct workflow content targets may be selected.')
         by_page = {target_key(page): page for page in value['pages']}
-        from core.modules.analysis_plans.corrections import needs_input
-        report = self._conversion(value['conversion_ref'])
+        from core.modules.analysis_plans.corrections import inputs_required
+        usable = [entry for entry in body.decisions if entry.state == 'usable']
+        required = dict(zip(map(target_key, usable), inputs_required(report, map(target, usable)))) if usable else {}
         for entry in body.decisions:
             current_ref = by_page[target_key(entry)].get('correction_ref')
             observed_ref = entry.correction_ref.model_dump() if entry.correction_ref else None
             if ((entry.state == 'usable' and current_ref != observed_ref)
                     or (observed_ref is not None and current_ref != observed_ref)):
                 raise JobConflictError('correction_basis_changed')
-            if entry.state == 'usable' and current_ref is None and needs_input(report, target(entry)):
+            if entry.state == 'usable' and current_ref is None and required[target_key(entry)]:
                 raise JobConflictError('content_input_required')
         value['pages'] = [dict(p, state=decisions.get(target_key(p), p['state'])) for p in value['pages']]
 
-    def _apply_approve(self, value, body):
+    def _apply_approve(self, value, body, report):
         """모든 쪽을 확인한 변환과 저장할 문서를 고정해 작업을 승인한다."""
         if value['state'] != 'review' or not value['pages'] or any(p['state'] != 'usable' for p in value['pages']):
             raise JobConflictError('page_approval_required')
@@ -727,9 +647,8 @@ class NotificationStore:
             value['target_document'] = self._target(body.target_document)
         if not value['target_document']:
             raise JobValidationError('An explicit target document is required before approval.')
-        from core.modules.analysis_plans.corrections import effective_parts
-        report = self._conversion(value['conversion_ref'])
-        effective_parts(report, self._corrections(value, report))
+        from core.modules.analysis_plans.corrections import effective_units
+        effective_units(report, self._corrections(value, report))
         value['approval'] = dict(request_id=body.request_id, approved_at=self.now(), actor=self.actor,
             device_id=body.device_id, device_name=body.device_name, source_ref=value['source_ref'],
             conversion_ref=value['conversion_ref'], target_document=value['target_document'],
@@ -791,26 +710,27 @@ class NotificationStore:
             self.actor = records.authorized(authorize, *self.scope[:2])
             self.reconcile_locked()
             with self.database() as db:
-                previous = db.execute('SELECT * FROM requests WHERE tenant=? AND user_id=? AND profile=? AND request_id=?',
-                                      (*self.scope, body.request_id)).fetchone()
+                previous = self._receipt(db, body.request_id, digest)
                 if previous:
-                    if previous['payload_hash'] != digest:
-                        raise JobConflictError('request_conflict')
                     value = self._get(db, workflow_id)
                     if (operation in ('corrections', 'pages')
                             and json.loads(previous['response'])['workflow']['revision'] != value['revision']):
                         raise JobConflictError('conflict', current_revision=value['revision'])
                     return dict(workflow=value, replayed=True)
                 value = self._get(db, workflow_id)
-                self._check(value, db=db)
+                report = self._check(value, db=db)
                 if value['revision'] != body.expected_revision:
                     raise JobConflictError('conflict', current_revision=value['revision'])
-                change = {'pages': self._apply_pages, 'approve': self._apply_approve, 'claim': self._apply_claim,
-                          'execution': self._apply_execution}.get(operation)
                 if operation == 'corrections':
-                    correction_ref = self._correct(db, value, body, authorize)
-                elif change is not None:
-                    change(value, body)
+                    correction_ref = self._correct(db, value, body, report, authorize)
+                elif operation == 'pages':
+                    self._apply_pages(value, body, report)
+                elif operation == 'approve':
+                    self._apply_approve(value, body, report)
+                elif operation == 'claim':
+                    self._apply_claim(value, body)
+                elif operation == 'execution':
+                    self._apply_execution(value, body)
                 else:
                     raise JobValidationError('Unknown notification operation.')
                 value['updated_at'] = self.now()
@@ -822,10 +742,10 @@ class NotificationStore:
                     'source_ref': value['source_ref'], 'conversion_ref': value['conversion_ref'],
                     'resulting_revision': value['revision']})
                 response = dict(workflow=value, replayed=False)
-                db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?)', (*self.scope, body.request_id, digest, json.dumps(response)))
+                self._record_request(db, body.request_id, digest, json.dumps(response))
                 return response
 
-    def require_approval_locked(self, manifest, reference, *, request_id=None, target=None):
+    def require_approval_locked(self, manifest, reference, *, request_id, target):
         """New marked reports and explicitly adopted old reports share the same gate."""
         with self.database() as db:
             try:
@@ -836,17 +756,16 @@ class NotificationStore:
                 return None
             if not value['pages'] and not manifest.get('approval_workflow_id'):
                 return None
-            self._check(value, db=db)
+            report = self._check(value, db=db)
             if value['conversion_ref'] != reference or not value['approval']:
                 raise JobConflictError('approval_required', workflow_id=value['workflow_id'])
             if any(value['approval'].get(key) != value[key]
                    for key in ('source_ref', 'conversion_ref', 'pages', 'target_document')):
                 raise JobConflictError('approval_basis_changed', workflow_id=value['workflow_id'])
-            report = self._conversion(reference)
             self._corrections(value, report)
-            if request_id is not None and request_id != value['resume_request_id']:
+            if request_id != value['resume_request_id']:
                 raise JobConflictError('resume_request_required', workflow_id=value['workflow_id'])
-            if target is not None and target != value['target_document']:
+            if target != value['target_document']:
                 raise JobConflictError('target_changed')
             return value
 
@@ -1133,11 +1052,7 @@ class NotificationStore:
             self.actor = records.authorized(authorize, *self.scope[:2])
             with self.database() as db:
                 digest = canonical_json_hash(payload)
-                previous = db.execute('SELECT payload_hash FROM requests WHERE tenant=? AND user_id=? AND profile=? AND request_id=?',
-                                      (*self.scope, body.request_id)).fetchone()
-                if previous:
-                    if previous['payload_hash'] != digest:
-                        raise JobConflictError('request_conflict')
+                if self._receipt(db, body.request_id, digest):
                     return dict(replayed=True)
                 # 새 신고에만 현재 원본·작업·변환 기준을 적용한다.
                 self._source(payload['source_ref'])
@@ -1158,5 +1073,5 @@ class NotificationStore:
                     value['state'] = body.kind
                     self._put(db, value)
                 self._event(db, value, body.kind, body.request_id, notify=True, origin='client_reported', details=payload)
-                db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?)', (*self.scope, body.request_id, digest, '{}'))
+                self._record_request(db, body.request_id, digest)
                 return dict(replayed=False)

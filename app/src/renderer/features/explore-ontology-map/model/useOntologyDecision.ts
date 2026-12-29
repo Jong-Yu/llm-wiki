@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WorkspaceRequest } from '@contracts/workspace.contract';
-import {
-  invalidatesScope,
-  saveOntologyDecision,
-  workspaceScopeForOntology,
-} from '../api/ontologyMap.api';
+import { pickScope } from '@contracts/access.contract';
+import { invalidatesScope } from '../api/ontologyScope.api';
+import { saveOntologyDecision } from '../api/ontologyMap.api';
 import type {
   CorrectionBasis,
   CorrectionReceipt,
@@ -114,7 +112,7 @@ export function useOntologyDecision(
     busy.current = true;
     setState({ phase: 'checking' });
     const { connectionId } = basis.scope;
-    const expectedScope = workspaceScopeForOntology(basis.scope);
+    const expectedScope = pickScope(basis.scope);
     const result = await saveOntologyDecision(basis, {
       connectionId,
       expectedScope,

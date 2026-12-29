@@ -3,6 +3,7 @@ import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { waitForReady } from '../testRuntime.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const project = resolve(appRoot, '..');
@@ -49,26 +50,8 @@ const stop = (signal) => {
 process.once('SIGINT', () => stop('SIGINT'));
 process.once('SIGTERM', () => stop('SIGTERM'));
 try {
-  const upstream = await new Promise((accept, reject) => {
-    const timeout = setTimeout(
-      () =>
-        reject(new Error(apiError || 'Isolated exploration startup timeout')),
-      15000,
-    );
-    api.stdout.on('data', (bytes) => {
-      const output = bytes.toString();
-      process.stdout.write(output);
-      const ready = /READY (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
-      if (ready) {
-        clearTimeout(timeout);
-        accept(ready[1]);
-      }
-    });
-    api.once('exit', () => {
-      clearTimeout(timeout);
-      reject(new Error(apiError || 'Isolated API stopped'));
-    });
-  });
+  api.stdout.on('data', (bytes) => process.stdout.write(bytes));
+  const upstream = await waitForReady(api, { timeoutMessage: () => apiError || 'Isolated exploration startup timeout', stoppedMessage: () => apiError || 'Isolated API stopped' });
   if (stopping) throw new Error('Exploration startup canceled');
   // 기존 서버에 연결하거나 종료하지 않고 새로 확보한 loopback 포트만 사용한다.
   const available = createServer();

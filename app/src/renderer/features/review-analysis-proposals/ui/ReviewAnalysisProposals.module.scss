@@ -22,33 +22,14 @@
   gap: var(--wiki-space-8) var(--wiki-space-12);
   min-width: 0;
 }
-.toolbar h1 {
-  font-size: var(--wiki-font-size-20);
-  line-height: 1.4;
-  font-weight: 600;
-  margin: 0;
-}
-.toolbar span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--wiki-color-text-secondary);
-}
-// 대상 문서와 문서의 AI 작업은 문서 상세와 같은 알약 칩으로 보입니다.
-.toolbar > :nth-child(3) {
-  margin-left: auto;
-}
 .content {
   min-width: 0;
   min-height: 0;
-  padding: var(--wiki-space-24);
-  overflow-wrap: anywhere;
-}
-.content {
   height: 100%;
+  padding: var(--wiki-space-24);
   overflow: auto;
+  overflow-wrap: anywhere;
   overscroll-behavior: contain;
-}
-.content {
   container-type: inline-size;
 }
 .workspace h2 {
@@ -88,10 +69,6 @@
   background-color: var(--wiki-color-surface-subtle);
   border: 1px solid var(--wiki-color-border-default);
   border-radius: var(--wiki-component-control-radius);
-}
-.workspace code {
-  font-size: var(--wiki-font-size-12);
-  overflow-wrap: anywhere;
 }
 .workspace :is(input, textarea, select, summary):focus-visible {
   outline: 2px solid var(--wiki-color-action-primary);
@@ -138,15 +115,6 @@
 }
 .form textarea:where(:not([data-slot])) {
   resize: vertical;
-}
-.form
-  textarea:is(
-    [name='whole'],
-    [name='contexts'],
-    [name='bindings'],
-    [name='replacement']
-  ) {
-  font-family: var(--wiki-font-family-mono);
 }
 .form [aria-invalid='true'] {
   border-color: var(--wiki-color-status-danger);
@@ -277,10 +245,6 @@
 .initialContent {
   margin: 0 0 var(--wiki-space-24);
 }
-// 원문 전체 비교 밖의 기술 정보는 한 묶음으로 접어 두고 필요할 때만 엽니다.
-.initialContent > h2 {
-  margin-bottom: var(--wiki-space-16);
-}
 .proposalSummary {
   display: flex;
   flex-wrap: wrap;
@@ -388,9 +352,6 @@
   align-items: center;
   gap: var(--wiki-space-8) var(--wiki-space-16);
 }
-.removedRow > button:where(:not([data-slot])) {
-  margin-left: auto;
-}
 
 // 결과가 있을 때는 오른쪽 패널 없이 한 열에서 확인 → 판단 → 반영 순서로 내려갑니다.
 .flow {
@@ -408,7 +369,6 @@
   padding: 0;
   overflow: visible;
 }
-// 확인 체크를 맨 위 한 줄에 두고 그 아래에 두 버튼을 나란히 놓습니다.
 // 진단·기록은 접을 수 있는 구역으로 두고 본문처럼 길게 늘어놓지 않습니다.
 .content > .form:has(> .executionPrepare:only-child:not([open])) {
   margin-bottom: var(--wiki-space-8);

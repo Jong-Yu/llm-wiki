@@ -9,12 +9,12 @@ from mcp.types import CallToolResult, ToolAnnotations
 from core.mcp.presentation import ADDITIVE, ADDITIVE_REPLAYABLE
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StrictInt, StrictStr
 
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import reauthorize, require_scope
 from core.mcp.results import _access_error, _invoke, _result
 from core.mcp.schemas import NullableTextInput, SourceRevisionInput
 from core.mcp.validation import validate_model_arguments
-from core.mcp.tools.analysis_jobs import _job_authorizer
 from core.modules.access.policy import AccessDenied, PolicyError
+from core.modules.analysis_inputs.contracts import STAGES
 
 
 EXTRACTION_TOOLS = frozenset({"extraction_rules_read", "analysis_job_input_prepare", "analysis_job_input_read", "source_extraction_submit"})
@@ -95,33 +95,23 @@ def validate_arguments(name, arguments):
 # 준비 단계에 맞는 권한을 고른다. 원본 등록 권한으로 위키/그래프 저장 권한을 대신하지 않는다.
 def initial_permission(name, arguments, default):
     if name == "analysis_job_input_prepare" and isinstance(arguments.get("stage"), str):
-        return {"read_source": "source_write", "prepare_wiki": "write", "extract_ontology": "ontology_write"}.get(arguments["stage"], default)
+        return STAGES.get(arguments["stage"], default)
     return default
 
 
-# 현재 호출에 연결된 권한 확인 함수를 실행한다. permission을 주면 그 단계의 권한을 다시 검사한다.
-def _authorize(permission=None):
-    callback = _job_authorizer.get()
-    if callback is None:
-        raise AccessDenied()
-    return callback(permission)
-
-
 # 규약·고정 입력 도구를 등록하고 읽기/변경 동작을 클라이언트에 안내한다. 실제 권한 판단은 정책이 한다.
-def _register_extraction_tools(server, get_store):
+def _register_extraction_tools(server):
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
     # 요청의 사용자/tenant와 규약 설정을 확인한 뒤 InputStore로 처리한다. 규약이 없을 때 임의 기본 규약을 만들지 않는다.
     def invoke(operation, action):
-        scope = _authorized_scope.get()
-        if scope is None:
-            return _access_error("access_denied")
-        if server.rulesets is None:
-            return _result({"ok": False, "error": {"code": "ruleset_unavailable", "retryable": False,
-                "message": "The administrator has not configured a ruleset registry."}})
         from core.modules.analysis_inputs.store import InputStore
         try:
-            store = get_store()
+            scope = require_scope()
+            if server.rulesets is None:
+                return _result({"ok": False, "error": {"code": "ruleset_unavailable", "retryable": False,
+                    "message": "The administrator has not configured a ruleset registry."}})
+            store = scope.store
             return _invoke(store, operation, lambda: action(InputStore(store, server.rulesets), scope))
         except AccessDenied:
             return _access_error("access_denied")
@@ -172,7 +162,7 @@ def _register_extraction_tools(server, get_store):
             context_documents=contexts, target_document=target_document, extraction_id=extraction_id,
             ruleset_id=ruleset_id, ruleset_version=ruleset_version,
             rebase=rebase, rebase_reason=rebase_reason,
-            authorize=_authorize, tenant=scope.tenant, user_id=scope.user_id))
+            authorize=reauthorize, tenant=scope.tenant, user_id=scope.user_id))
 
     # 고정 묶음 설명서 또는 한 구성의 문자 페이지를 읽는다. 문자 offset과 전체 UTF-8 바이트 hash를 구분한다.
     @server.tool(annotations=read_only, structured_output=False)
@@ -190,7 +180,7 @@ def _register_extraction_tools(server, get_store):
         return invoke("analysis_job_input_read", lambda inputs, scope: inputs.read(
             job_id=job_id, run_id=run_id, bundle_id=bundle_id, bundle_revision=bundle_revision,
             component=component, offset=offset, limit=limit,
-            authorize=_authorize, tenant=scope.tenant, user_id=scope.user_id))
+            authorize=reauthorize, tenant=scope.tenant, user_id=scope.user_id))
 
     # CLI가 읽은 문자와 경고/누락을 불변 자료로 보관한다. 위키·그래프 결과 저장은 다음 단계의 별도 도구다.
     @server.tool(annotations=ADDITIVE_REPLAYABLE, structured_output=False)
@@ -210,4 +200,4 @@ def _register_extraction_tools(server, get_store):
             job_id=job_id, run_id=run_id, expected_job_revision=expected_job_revision,
             bundle_id=bundle_id, bundle_revision=bundle_revision, request_id=request_id,
             content=content, method=method, warnings=warnings or [], omissions=omissions or [], scope=scope or {},
-            authorize=_authorize, tenant=access.tenant, user_id=access.user_id))
+            authorize=reauthorize, tenant=access.tenant, user_id=access.user_id))

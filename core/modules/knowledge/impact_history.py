@@ -4,8 +4,7 @@
 # 찾지 못하면 복원 불가로 남기며 현재 내용을 옛 내용인 것처럼 대체하지 않는다.
 
 from core.modules.documents.store import DocumentSnapshot
-from core.modules.ontology.errors import _ContextBudgetError
-from core.modules.ontology.errors import _connection_error
+from core.modules.ontology.errors import _scan_error
 from core.common.json_codec import canonical_json_bytes as _encode
 from hashlib import sha256
 
@@ -103,7 +102,7 @@ def restore_source(ctx):
                         ctx.restoration["source"] = "matching_archive"
                         break
                 except (OSError, ValueError, TypeError) as error:
-                    code = "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
+                    code = _scan_error(error)
                     ctx.skip(ctx.document, code, "baseline_source")
                     if code == "byte_budget":
                         break

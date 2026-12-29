@@ -1,32 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { build } from 'vite';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-const root = fileURLToPath(new URL('../../../../..', import.meta.url));
-const built = await build({
-  configFile: false,
-  logLevel: 'silent',
-  root,
-  resolve: {
-    alias: {
-      '@contracts': resolve(root, 'src/shared/contracts'),
-      '@renderer': resolve(root, 'src/renderer'),
-    },
-  },
-  ssr: { noExternal: true },
-  build: {
-    write: false,
-    ssr: fileURLToPath(new URL('./explorationSeeds.ts', import.meta.url)),
-    rolldownOptions: { output: { format: 'es' } },
-  },
-});
-const chunk = (Array.isArray(built) ? built[0].output : built.output).find(
-  (item) => item.type === 'chunk' && item.isEntry,
-);
-assert.ok(chunk);
-const { applyExplorationSeed, explorationTopicKey } = await import(
-  `data:text/javascript;base64,${Buffer.from(chunk.code).toString('base64')}`
+import { loadModule } from '../../../../../tests/loadModule.mjs';
+const { applyExplorationSeed, explorationTopicKey } = await loadModule(
+  import.meta.url,
+  './explorationSeeds.ts',
 );
 function seed(document, id, revision = 'v1', neighbors = []) {
   const concept = {

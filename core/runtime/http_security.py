@@ -70,13 +70,11 @@ class HttpAccessMiddleware:
     def __init__(
         self, app: ASGIApp, *, policy: AccessPolicy,
         transport_security: TransportSecuritySettings | None = None,
-        enforce_mcp_post: bool = True,
         error_response: Callable[..., Response] | None = None,
     ):
         self.app = app
         self.policy = policy
         self.security = TransportSecurityMiddleware(transport_security or transport_security_settings())
-        self.enforce_mcp_post = enforce_mcp_post
         self.error_response = error_response
 
     def _error(self, scope, status, code, message, headers=None):
@@ -126,7 +124,7 @@ class HttpAccessMiddleware:
         if response is not None:
             await response(scope, receive, send)
             return
-        if self.enforce_mcp_post and scope["path"] == "/mcp" and scope["method"] != "POST":
+        if scope["path"] == "/mcp" and scope["method"] != "POST":
             await PlainTextResponse("Method Not Allowed", status_code=405,
                                     headers={"Allow": "POST"})(scope, receive, send)
             return

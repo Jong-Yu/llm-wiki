@@ -10,7 +10,7 @@ from core.modules.knowledge.linked_claims import linked_claims
 from core.modules.knowledge.pinned_scan import pinned_scan
 from core.modules.topics.evidence import TOPIC_ACTIONS, topic_evidence
 from .question_basis import QuestionBasisStore, is_basis_reference
-from .store import PersonalConflictError, PersonalLimitError
+from .store import PersonalConflictError, PersonalLimitError, is_replay
 from .template_grounding import TEMPLATE_MAX_EVIDENCE_READS
 
 CONTRACT = "personal-question-v5"
@@ -109,6 +109,17 @@ def _user_dialogue_selection(preceding):
     return [deepcopy(preceding[index]) for index in ordered], selection
 
 
+def turns_before(conversation, question_turn_id):
+    """질문 바로 앞까지의 대화와 그 질문 이벤트. 질문이 없으면 이벤트 자리는 None이다."""
+    turns = []
+    for event in conversation["events"]:
+        if event["id"] == question_turn_id:
+            return turns, event
+        if event.get("role") in {"user", "assistant"}:
+            turns.append({key: deepcopy(event[key]) for key in ("id", "role", "content", "hash", "reply_to") if key in event})
+    return turns, None
+
+
 def dialogue_context(conversation, question, preceding, revision, *, user_dialogue=False):
     """이전 대화의 위치를 고정하고 최근 전체 턴만 먼저 제공한다. 나머지는 명시 조회한다."""
     if type(user_dialogue) is not bool:
@@ -142,15 +153,8 @@ class QuestionGrounding:
     def _dialogue(self, record, query):
         data = record["data"]
         conversation = self.personal._read("conversations", data["conversation_id"])
-        turns = []
-        for event in conversation["events"]:
-            if event["id"] == data["question_turn_id"]:
-                if event["hash"] != data["question_hash"]:
-                    raise PersonalConflictError()
-                break
-            if event.get("role") in {"user", "assistant"}:
-                turns.append({key: deepcopy(event[key]) for key in ("id", "role", "content", "hash", "reply_to") if key in event})
-        else:
+        turns, question = turns_before(conversation, data["question_turn_id"])
+        if question is None or question["hash"] != data["question_hash"]:
             raise PersonalConflictError()
         offset, limit = query.get("offset", 0), min(query.get("limit", 3), 3)
         items, used, next_character = [], 0, None
@@ -197,9 +201,7 @@ class QuestionGrounding:
             if record["data"]["input_contract_version"] not in GROUNDED_CONTRACTS:
                 raise ValueError("Evidence queries require the on-demand question contract")
             request_id = payload["request_id"]
-            if request_id in record["requests"]:
-                if record["requests"][request_id] != canonical_json_hash(payload):
-                    raise PersonalConflictError()
+            if is_replay(record, request_id, payload):
                 return self._evidence_receipt(record, request_id, replayed=True)
             runtime = self._active(record, payload["run_id"])
             if payload["expected_state_revision"] != self._state_version(runtime):
@@ -257,15 +259,15 @@ class QuestionGrounding:
                 self._active(record, payload["run_id"])
             saved = self.personal.append_locked("question-runs", question_run_id, request_id,
                 canonical_json_hash(record), payload, event, self.actor, before_commit=final_guard)
-            return self._evidence_receipt(saved["record"], request_id, replayed=saved["replayed"])
+            return self._evidence_receipt(saved["record"], request_id, replayed=saved["replayed"], revision=saved["revision"])
 
-    def _evidence_receipt(self, record, request_id, *, replayed):
+    def _evidence_receipt(self, record, request_id, *, replayed, revision=None):
         event = next((e for e in record["events"] if e["id"] == request_id and e.get("operation") == "evidence"), None)
         if event is None:
             raise FileNotFoundError("Evidence request not found")
         if canonical_json_hash(event["evidence"]) != event["evidence_sha256"]:
             raise ValueError("The retained evidence response is inconsistent")
-        return {**self._project(record), "request_id": request_id, "replayed": replayed,
+        return {**self._project(record, revision), "request_id": request_id, "replayed": replayed,
                 "evidence_run_id": event["run_id"],
                 "evidence": deepcopy(event["evidence"]), "evidence_sha256": event["evidence_sha256"]}
 
@@ -275,11 +277,11 @@ class QuestionGrounding:
             return self._evidence_receipt(record, request_id, replayed=True)
 
     def _grounded_citations(self, record, payload):
-        """모델이 실제 읽은 짧은 ID를 서버 정본의 정확한 인용으로 확장한다."""
+        """모델이 실제 읽은 짧은 ID를 서버 정본의 정확한 인용으로 확장하고, 대조에 쓴 전체 근거도 함께 돌려준다."""
         if record["data"]["input_contract_version"] not in GROUNDED_CONTRACTS:
             if payload.get("evidence_ids") is not None:
                 raise ValueError("Legacy questions do not accept evidence IDs")
-            return payload["citations"]
+            return payload["citations"], self._full_basis(record["data"]["basis"])
         ids = payload.get("evidence_ids")
         maximum = record["data"]["output_contract"].get("max_citations", 64)
         if not isinstance(ids, list) or len(ids) > maximum or len(ids) != len(set(ids)):
@@ -298,4 +300,4 @@ class QuestionGrounding:
         supplied = [{key: value for key, value in c.items() if value is not None} for c in payload["citations"]]
         if supplied != expected:
             raise ValueError("The evidence IDs and citation references disagree")
-        return expected
+        return expected, full

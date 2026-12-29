@@ -64,21 +64,16 @@ def merge_parts(payloads):
             entity_at[key] = len(merged["entities"])
             positions["entities", at] = ("entities", entity_at[key])
             merged["entities"].append(item)
-        for at, item in enumerate(submission["relations"]):
-            _rename(item, names, ("subject", "object"))
-            key = claim_key(item)
-            if key not in claim_at:
-                claim_at[key] = ("relations", len(merged["relations"]))
-                merged["relations"].append(item)
-            positions["relations", at] = claim_at[key]
-        for at, item in enumerate(submission["relation_candidates"]):
-            _rename(item, names, ("subject", "object"))
-            key = claim_key(item)
-            if key not in claim_at:
-                item["id"] = part_id(index, item["id"])
-                claim_at[key] = ("relation_candidates", len(merged["relation_candidates"]))
-                merged["relation_candidates"].append(item)
-            positions["relation_candidates", at] = claim_at[key]
+        for collection in ("relations", "relation_candidates"):
+            for at, item in enumerate(submission[collection]):
+                _rename(item, names, ("subject", "object"))
+                key = claim_key(item)
+                if key not in claim_at:
+                    if collection == "relation_candidates":
+                        item["id"] = part_id(index, item["id"])
+                    claim_at[key] = (collection, len(merged[collection]))
+                    merged[collection].append(item)
+                positions[collection, at] = claim_at[key]
         for at, item in enumerate(submission["attributes"]):
             _rename(item, names, ("subject",))
             key = attribute_key(item)

@@ -1,29 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { build } from 'vite';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const result = await build({
-  configFile: false,
-  logLevel: 'silent',
-  root,
-  resolve: {
-    alias: {
-      '@contracts': resolve(root, 'src/shared/contracts'),
-      '@renderer': resolve(root, 'src/renderer'),
-    },
-  },
-  ssr: { noExternal: true },
-  build: {
-    write: false,
-    ssr: fileURLToPath(new URL('./bundle.mjs', import.meta.url)),
-    rolldownOptions: { output: { format: 'es' } },
-  },
-});
-const output = Array.isArray(result) ? result[0].output : result.output;
-const chunk = output.find((item) => item.type === 'chunk' && item.isEntry);
-assert(chunk);
+import { loadModule } from '../loadModule.mjs';
 const {
   ReadQueryCache,
   ReadQueryError,
@@ -33,9 +10,7 @@ const {
   queryHistoricalContent,
   saveDocumentContent,
   timeoutManager,
-} = await import(
-  `data:text/javascript;base64,${Buffer.from(chunk.code).toString('base64')}`
-);
+} = await loadModule(import.meta.url, './bundle.mjs');
 // Node 검사의 회수 타이머는 브라우저처럼 검사 프로세스를 유지하지 않습니다.
 timeoutManager.setTimeoutProvider({
   setTimeout: (callback, delay) => {

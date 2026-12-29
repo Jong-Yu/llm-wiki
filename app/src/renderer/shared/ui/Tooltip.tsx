@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
@@ -40,7 +40,15 @@ export function Tooltip({
       if (!hovering.current && !focused.current) setOpen(false);
     }, 120);
   }
-  useEffect((): (() => void) => {
+  useEffect(
+    (): (() => void) => (): void => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+  // 화면에 단추가 많아도 열린 설명만 문서 이벤트를 듣습니다. 열리는 즉시 닫을 수 있게 그리기 전에 겁니다.
+  useLayoutEffect((): (() => void) | undefined => {
+    if (!open) return undefined;
     const dismiss = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') setOpen(false);
     };
@@ -51,11 +59,10 @@ export function Tooltip({
     document.addEventListener('keydown', dismiss);
     document.addEventListener('wiki-tooltip-open', supersede);
     return (): void => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
       document.removeEventListener('keydown', dismiss);
       document.removeEventListener('wiki-tooltip-open', supersede);
     };
-  }, [id]);
+  }, [id, open]);
   const tooltip = useAnchoredOverlay<HTMLSpanElement>(anchor, shown, 'center');
   return (
     <span

@@ -5,11 +5,11 @@
 
 from uuid import uuid4
 
-from core.common.json_codec import canonical_json_hash
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.analysis_jobs import records
 from core.modules.sources import files as source_files
 from core.modules.sources.validation import request_key
-from . import bundles, capture, contracts as limits, files
+from . import bundles, contracts as limits, files
 
 
 def load_extraction(self, job, extraction_id):
@@ -99,9 +99,10 @@ def submit(self, job_id, *, tenant, user_id, run_id, expected_job_revision, bund
     payload = {"job_id": job_id, "run_id": run_id, "bundle_id": bundle_id, "bundle_revision": bundle_revision,
         "request_id": request_id, "content": content, "method": method, "scope": scope,
         "warnings": warnings, "omissions": omissions}
-    if len(capture.encoded(payload).encode("utf-8")) > limits.MAX_BUNDLE_BYTES:
+    raw_payload = canonical_json_bytes(payload)
+    if len(raw_payload) > limits.MAX_BUNDLE_BYTES:
         raise limits.InputLimitError("The logical extraction submission exceeds eight MiB.")
-    payload_hash = canonical_json_hash(payload)
+    payload_hash, content_hash = files.digest(raw_payload), files.digest(raw_content)
     with self.jobs.sources._coordination_lock():
         # 재전송은 현재 권한/실행 범위를 먼저 확인하되 자신의 성공한 job advance를 허용한다.
         job, actor = bundles.opened(self, job_id, tenant, user_id, run_id, authorize, "source_write")
@@ -132,21 +133,21 @@ def submit(self, job_id, *, tenant, user_id, run_id, expected_job_revision, bund
             raise limits.InputLimitError("The job extraction total exceeds sixty-four MiB.")
         extraction_id = uuid4().hex
         complete = not (warnings or omissions or unread)
-        components = {"content": content, "submission": capture.encoded(payload)}
+        components = {"content": content, "submission": raw_payload.decode("utf-8")}
         extraction_manifest = {"schema_version": 1, "extraction_id": extraction_id, "job_id": job_id,
             "run_id": run_id, "tenant": tenant, "user_id": user_id, "actor": actor,
             "created_at": self.jobs._now().isoformat(), "source_ref": job["source_ref"],
             "read_source_bundle": {"bundle_id": bundle_id, "bundle_revision": bundle_revision},
-            "request_id": request_id, "payload_hash": payload_hash, "content_sha256": files.digest(raw_content),
+            "request_id": request_id, "payload_hash": payload_hash, "content_sha256": content_hash,
             "content_size_bytes": len(raw_content), "method": method, "scope": scope,
             "warnings": warnings, "omissions": omissions, "complete": complete,
             "components": files.descriptors(components)}
-        revision = files.digest(capture.encoded(extraction_manifest).encode())
+        revision = canonical_json_hash(extraction_manifest)
         candidate = bundles.after(self, job, actor, "extraction_submitted", extraction_id=extraction_id,
                                   extraction_revision=revision)
         submitted = {"job_id": job_id, "run_id": run_id, "job_revision": canonical_json_hash(candidate),
             "extraction_id": extraction_id, "extraction_revision": revision,
-            "content_sha256": files.digest(raw_content), "content_size_bytes": len(raw_content),
+            "content_sha256": content_hash, "content_size_bytes": len(raw_content),
             "complete": complete, "warnings": warnings, "omissions": omissions}
         record = {"operation": "source_extraction_submit", "tenant": tenant, "user_id": user_id,
             "job_id": job_id, "run_id": run_id, "request_id": request_id, "payload_hash": payload_hash,

@@ -2,23 +2,13 @@ import { selectedMembership, sessionScope } from '@contracts/access.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
-import type {
-  KnowledgeValue,
-  KnowledgeEntity,
-  KnowledgeClaim,
-} from '@contracts/knowledge.contract';
-import { knowledgeGateway } from '@renderer/platform/knowledge';
-import {
-  invalidatesReadScope,
-  ReadQueryError,
-} from '@renderer/shared/lib/readQueries';
-import { awaitsJudgment, claimTitle } from '@renderer/domains/ontology';
+import type { KnowledgeValue } from '@contracts/knowledge.contract';
+import { ReadQueryError } from '@renderer/shared/lib/readQueries';
 import { documentsGateway } from '@renderer/platform/documents';
 import { isDocumentPath } from '@contracts/documents.contract';
 import type {
   QuestionDetail,
   QuestionDetailResult,
-  QuestionEvidence,
   QuestionSession,
 } from '@contracts/questionRuns.contract';
 import { markdownExportRequestSchema } from '@contracts/fileExports.contract';
@@ -26,11 +16,7 @@ import type {
   ExportFormat,
   MarkdownExportResult,
 } from '@contracts/fileExports.contract';
-import type {
-  AiEffort,
-  AiProvider,
-  RuntimeSnapshot,
-} from '@contracts/runtime.contract';
+import type { AiEffort, AiProvider } from '@contracts/runtime.contract';
 import type {
   WorkspaceOperation,
   WorkspaceRequest,
@@ -158,9 +144,7 @@ export async function requestChat(
       '연결 또는 작업 공간이 변경되었습니다. 현재 연결에서 다시 열어 주세요.',
     );
   const mutation = !readOperations.has(request.operation);
-  let dispatched = false;
   try {
-    dispatched = true;
     const result = await workspaceGateway.execute({
       ...request,
       expectedScope: expected,
@@ -218,7 +202,7 @@ export async function requestChat(
   } catch (error: unknown) {
     if (error instanceof ChatRequestError) {
       // 전송 뒤 연결 조회가 실패하면 저장되지 않았다고 단정할 수 없습니다.
-      if (mutation && dispatched && error.code === 'bridge_unavailable')
+      if (mutation && error.code === 'bridge_unavailable')
         throw new ChatRequestError(
           error.code,
           error.message,
@@ -233,7 +217,7 @@ export async function requestChat(
         ? '저장 응답을 확인하지 못했습니다. 같은 요청으로 확인해 주세요.'
         : '현재 연결에서 자료를 읽을 수 없습니다.',
       undefined,
-      mutation && dispatched,
+      mutation,
     );
   }
 }
@@ -385,12 +369,11 @@ export async function findMentionDocuments(
 /** 현재 제공자와 실제 설치 진단을 읽으며 모델 호출은 시작하지 않습니다. */
 export async function readChatRuntime(
   diagnose: boolean = false,
-): Promise<RuntimeSnapshot> {
+): Promise<void> {
   try {
-    if (!diagnose) return await useAiConnection.readSnapshot();
-    const snapshot = await executeRuntime({ operation: 'diagnose' });
-    useAiConnection.update(snapshot);
-    return snapshot;
+    if (diagnose)
+      useAiConnection.update(await executeRuntime({ operation: 'diagnose' }));
+    else await useAiConnection.readSnapshot();
   } catch {
     throw new ChatRequestError(
       'runtime_unavailable',
@@ -400,14 +383,10 @@ export async function readChatRuntime(
 }
 
 /** 시안 CH-09: 채팅에서 답할 AI를 바꿉니다. 로그인돼 있으면 다음 질문부터 바로 쓰고, 아니면 로그인 창을 엽니다. */
-export async function selectChatProvider(
-  provider: AiProvider,
-): Promise<RuntimeSnapshot> {
+export async function selectChatProvider(provider: AiProvider): Promise<void> {
   try {
     await executeRuntime({ operation: 'select-provider', provider });
-    const snapshot = await executeRuntime({ operation: 'connect-cli' });
-    useAiConnection.update(snapshot);
-    return snapshot;
+    useAiConnection.update(await executeRuntime({ operation: 'connect-cli' }));
   } catch {
     throw new ChatRequestError(
       'model_unavailable',
@@ -417,16 +396,11 @@ export async function selectChatProvider(
 }
 
 /** 시안 CH-09: 생각 깊이(빠르게·보통·깊게)를 저장해 다음 질문부터 씁니다. */
-export async function selectChatEffort(
-  effort: AiEffort,
-): Promise<RuntimeSnapshot> {
+export async function selectChatEffort(effort: AiEffort): Promise<void> {
   try {
-    const snapshot = await executeRuntime({
-      operation: 'select-effort',
-      effort,
-    });
-    useAiConnection.update(snapshot);
-    return snapshot;
+    useAiConnection.update(
+      await executeRuntime({ operation: 'select-effort', effort }),
+    );
   } catch {
     throw new ChatRequestError(
       'model_unavailable',
@@ -439,7 +413,7 @@ export async function selectChatEffort(
 export const chatRunsApi = questionRunsGateway;
 
 /** 내 폴더(개인 결과물)에 저장된 답변입니다. */
-export type AnswerArtifact = { id: string; title: string; content: string };
+export type AnswerArtifact = { title: string; content: string };
 const answerArtifactSchema = z.object({
   record: z.object({
     id: z.string().regex(/^[a-f0-9]{32}$/),
@@ -473,8 +447,7 @@ export async function saveAnswerArtifact(
         'invalid_response',
         '저장된 결과물을 확인하지 못했습니다.',
       );
-    const { id, data } = parsed.data.record;
-    return { id, title: data.title, content: data.content };
+    return parsed.data.record.data;
   };
   const receipt = async (): Promise<AnswerArtifact> =>
     accept(
@@ -560,188 +533,4 @@ export async function downloadAnswerMarkdown(
       },
     };
   }
-}
-
-type CitationPlace = { title?: string; start_line?: number; end_line?: number };
-/** 근거를 펼칠 때에만 원문을 대조하고, 같은 판본에 한 번만 등장하는 인용의 줄 위치를 돌려줍니다. */
-export async function citationPlaces(
-  session: QuestionSession,
-  items: readonly KnowledgeValue[],
-  signal: AbortSignal,
-): Promise<Record<number, CitationPlace>> {
-  const places: Record<number, CitationPlace> = {};
-  const paths = new Set<string>();
-  for (const item of items) {
-    if (
-      item.kind === 'document' &&
-      typeof item.document === 'string' &&
-      isDocumentPath(item.document) &&
-      typeof item.quote === 'string' &&
-      item.quote &&
-      !item.start_line &&
-      item.source_revision
-    )
-      paths.add(item.document);
-  }
-  if (!paths.size) return places;
-  const connection = await loadChatAccess();
-  if (
-    !sameAccess(session.expectedScope, connection.session.expectedScope) ||
-    session.connectionId !== connection.session.connectionId
-  )
-    return places;
-  for (const path of paths) {
-    signal.throwIfAborted();
-    const current = await documentsGateway.content({
-      document: path,
-      connectionId: session.connectionId,
-    });
-    if (!current.ok) continue;
-    const doc = current.data;
-    if (
-      !sameAccess(session.expectedScope, doc.access) ||
-      doc.connectionId !== session.connectionId ||
-      doc.document !== path
-    )
-      return {};
-    const title =
-      (typeof doc.metadata?.title === 'string'
-        ? doc.metadata.title.trim()
-        : '') || doc.content.match(/^#\s+([^\r\n]+)$/mu)?.[1]?.trim();
-    items.forEach((item: KnowledgeValue, index: number): void => {
-      if (
-        item.kind !== 'document' ||
-        item.document !== path ||
-        item.start_line ||
-        item.source_revision !== doc.revision ||
-        typeof item.quote !== 'string' ||
-        !item.quote
-      )
-        return;
-      const at = doc.content.indexOf(item.quote);
-      if (at < 0 || at !== doc.content.lastIndexOf(item.quote)) return;
-      const start =
-        1 + (doc.content.slice(0, at).match(/\r\n?|\n/gu)?.length ?? 0);
-      const end = start + (item.quote.match(/\r\n?|\n/gu)?.length ?? 0);
-      places[index] = {
-        ...(title ? { title } : {}),
-        start_line: start,
-        end_line: end,
-      };
-    });
-  }
-  const after = await loadChatAccess();
-  return sameAccess(session.expectedScope, after.session.expectedScope) &&
-    session.connectionId === after.session.connectionId
-    ? places
-    : {};
-}
-
-export type QuestionReview = {
-  document: string;
-  id: string;
-  title: string;
-  decision: string;
-  /** 근거로 판단할 수 없어 사람의 판단을 기다립니다(D-199). */
-  awaiting: boolean;
-};
-type QuestionReviewSummary = {
-  rows: QuestionReview[];
-  incomplete: boolean;
-  awaiting: number;
-  total: number;
-};
-
-/** 질문에서 고정한 원문·그래프·판단과 같은 판본의 공개 주장만 읽습니다. 판단 대기 수는 중단 사유와 구분합니다. */
-export async function questionReviews(
-  session: QuestionSession,
-  documents: QuestionEvidence[],
-  signal: AbortSignal,
-): Promise<QuestionReviewSummary> {
-  const outcome: QuestionReviewSummary = {
-    rows: [],
-    incomplete: false,
-    awaiting: 0,
-    total: 0,
-  };
-  /** 업무 도중 연결이 바뀌면 먼저 읽은 다른 문서의 결과도 사용하지 않습니다. */
-  async function checkAccess(): Promise<void> {
-    signal.throwIfAborted();
-    const access = await loadChatAccess();
-    if (
-      session.connectionId !== access.session.connectionId ||
-      !sameAccess(session.expectedScope, access.session.expectedScope)
-    )
-      throw new ReadQueryError({
-        code: 'scope_changed',
-        message: '작업 공간이 변경되었습니다.',
-      });
-  }
-  await checkAccess();
-  for (const item of documents) {
-    signal.throwIfAborted();
-    if (!item.stateRevision || !item.graphRevision) {
-      outcome.incomplete = true;
-      continue;
-    }
-    const result = await knowledgeGateway.read({
-      connectionId: session.connectionId,
-      document: item.label,
-    });
-    if (!result.ok) {
-      if (invalidatesReadScope(result.error))
-        throw new ReadQueryError(result.error);
-      outcome.incomplete = true;
-      continue;
-    }
-    const value = result.data;
-    if (
-      value.connectionId !== session.connectionId ||
-      value.document !== item.label ||
-      !sameAccess(session.expectedScope, value.access)
-    )
-      throw new ReadQueryError({
-        code: 'scope_changed',
-        message: '작업 공간이 변경되었습니다.',
-      });
-    if (
-      value.sourceRevision !== item.sourceRevision ||
-      value.graphRevision !== item.graphRevision ||
-      value.stateRevision !== item.stateRevision
-    ) {
-      outcome.incomplete = true;
-      continue;
-    }
-    const labels = new Map(
-      value.machineGraph.entities.map(
-        (entity: KnowledgeEntity): [string, string] => [
-          entity.id,
-          entity.label,
-        ],
-      ),
-    );
-    const claims: KnowledgeClaim[] = value.currentClaims ?? value.claims;
-    for (const claim of claims) {
-      const awaiting = awaitsJudgment(claim);
-      if (awaiting) outcome.awaiting++;
-      outcome.total++;
-      if (outcome.rows.length >= 50) continue;
-      const { subject, object } = claim.reviewed_value;
-      const { title } = claimTitle(claim, {
-        subject_label:
-          typeof subject === 'string' ? labels.get(subject) : undefined,
-        object_label:
-          typeof object === 'string' ? labels.get(object) : undefined,
-      });
-      outcome.rows.push({
-        id: claim.claim_id,
-        document: item.label,
-        title,
-        decision: claim.decision,
-        awaiting,
-      });
-    }
-  }
-  await checkAccess();
-  return outcome;
 }

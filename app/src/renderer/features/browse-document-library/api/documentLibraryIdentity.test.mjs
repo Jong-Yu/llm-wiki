@@ -1,42 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadModule } from '../../../../../tests/loadModule.mjs';
 
-const root = fileURLToPath(new URL('../../../../..', import.meta.url));
-/** 문서 목록과 휴지통의 실제 조회 모듈을 같은 조건에서 검사한다. */
-async function loadReader(file) {
-  const result = await build({
-    configFile: false,
-    logLevel: 'silent',
-    root,
-    plugins: [react()],
-    resolve: {
-      alias: {
-        '@contracts': resolve(root, 'src/shared/contracts'),
-        '@renderer': resolve(root, 'src/renderer'),
-      },
-    },
-    ssr: { noExternal: true },
-    build: {
-      write: false,
-      ssr: fileURLToPath(new URL(file, import.meta.url)),
-      rolldownOptions: { output: { format: 'es' } },
-    },
-  });
-  const output = Array.isArray(result) ? result[0].output : result.output;
-  const chunk = output.find((entry) => entry.type === 'chunk' && entry.isEntry);
-  assert.ok(chunk);
-  return import(
-    `data:text/javascript;base64,${Buffer.from(chunk.code).toString('base64')}`
-  );
-}
-const { queryDocumentLibrary } = await loadReader(
+const { queryDocumentLibrary, readDocumentTrash } = await loadModule(
+  import.meta.url,
   './documentLibrary.queries.ts',
+  './documentTrash.api.ts',
 );
-const { readDocumentTrash } = await loadReader('./documentTrash.api.ts');
 const access = {
   userId: 'reader',
   tenant: 'workspace',

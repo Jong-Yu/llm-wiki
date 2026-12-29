@@ -1,8 +1,6 @@
 """소규모 이름 로그인과 복구 가능한 단일 토큰. 정책 확정이 가입의 commit 지점이다."""
 
 from contextlib import contextmanager
-import errno
-import fcntl
 from hashlib import sha256
 import json
 import logging
@@ -11,7 +9,6 @@ from pathlib import Path
 import secrets
 import stat
 import tempfile
-import time
 from uuid import uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -22,7 +19,7 @@ from core.modules.access.policy import (
     AccessPolicy, PolicyError, MAX_POLICY_BYTES, _TOKEN, _id, _object,
     normalize_name,
 )
-from core.modules.documents.store import StorageBusyError
+from core.modules.documents.store import StorageBusyError, lock_exclusive
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -145,18 +142,7 @@ class AuthService:
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise ValueError("Invalid lock")
-            deadline = time.monotonic() + self.policy.lock_timeout_seconds
-            while True:
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError as error:
-                    if error.errno not in {errno.EAGAIN, errno.EWOULDBLOCK}:
-                        raise
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise StorageBusyError(self.policy.lock_timeout_seconds) from None
-                    time.sleep(min(0.05, remaining))
+            lock_exclusive(descriptor, self.policy.lock_timeout_seconds)
             yield
         finally:
             os.close(descriptor)

@@ -2,6 +2,7 @@
 
 import json
 
+from core.client.question_evidence import append_evidence, evidence_query
 from core.client.transport import AnalysisClientError
 
 PICK_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["topics"], "properties": {
@@ -26,11 +27,6 @@ GUIDE = (
 )
 
 
-def _query(action, topics=None):
-    return {"action": action, "query": "", "material_id": None, "start_line": 1, "line_count": 60, "offset": 0, "limit": 10,
-            "start_character": 0, "character_count": 4000, **({"topics": topics} if topics else {})}
-
-
 def usable(handoff):
     """등록 양식은 고른 원문 전체를 읽는 별도 흐름이라 위키를 쓰지 않는다."""
     return handoff.get("topic_wiki") is True and "template_ref" not in handoff
@@ -49,11 +45,11 @@ def pick_prompt(handoff, index):
             + json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
 
-async def read_topics(owner, adapter, handoff, registry, reads, append):
+async def read_topics(owner, adapter, handoff, registry, reads):
     """(이후 단계가 쓸 입력, 고르기 실행 기록, 처음 근거도 필요한지)를 돌려준다. 위키로 답할 수 없으면 입력을 바꾸지 않는다."""
     owner.check_cancel()
     try:
-        index = await owner.query_evidence(_query("topics"))
+        index = await owner.query_evidence(evidence_query("topics"))
     except AnalysisClientError:
         # 위키 목차를 못 읽어도 질문은 기존 방식으로 답한다. 취소·사용권 상실은 다음 확인에서 멈춘다.
         owner.check_cancel()
@@ -69,11 +65,11 @@ async def read_topics(owner, adapter, handoff, registry, reads, append):
     if not topics:
         return handoff, result["execution"], True
     owner.check_cancel()
-    query = _query("topic_pages", topics)
+    query = evidence_query("topic_pages", topics=topics)
     response = await owner.query_evidence(query)
     if not response["evidence_ids"]:
         return handoff, result["execution"], True
-    append(query, response, registry, reads)
+    append_evidence(query, response, registry, reads)
     # 본문 속 표식과 같은 번호 목록은 다시 보내지 않는다.
     reads[-1]["query"] = {"action": "topic_pages", "topics": topics}
     reads[-1]["result"] = {key: value for key, value in reads[-1]["result"].items() if key != "evidence_ids" and value not in ([], 0)}

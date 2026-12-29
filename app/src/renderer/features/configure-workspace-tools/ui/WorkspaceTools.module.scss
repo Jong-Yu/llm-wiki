@@ -189,11 +189,6 @@
   background-color: var(--wiki-color-surface-subtle);
   white-space: nowrap;
 }
-.goodBadge {
-  composes: badge;
-  color: var(--wiki-color-status-success);
-  background-color: var(--wiki-color-status-success-surface);
-}
 .form,
 .fields {
   display: grid;
@@ -317,37 +312,6 @@
   // 설정 공통 칸과 카드의 여백만 사용해 위·아래 항목과 양 끝을 맞춥니다.
   font-size: 12.5px;
   line-height: 1.55;
-  > h2 {
-    margin: 0 0 calc(-1 * var(--wiki-space-4));
-    color: var(--wiki-color-text-secondary);
-    font-size: 11.5px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    line-height: inherit;
-  }
-}
-.providers {
-  display: inline-flex;
-  justify-self: start;
-  padding: var(--wiki-space-3);
-  gap: var(--wiki-space-3);
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: var(--wiki-radius-10);
-}
-.provider {
-  min-height: 0;
-  padding: var(--wiki-space-5) var(--wiki-space-14);
-  border: 0;
-  border-radius: var(--wiki-radius-7);
-  font: inherit;
-  font-weight: var(--wiki-font-weight-medium);
-  cursor: pointer;
-  color: var(--wiki-color-text-secondary);
-  background: transparent;
-  &[aria-pressed='true'] {
-    color: var(--wiki-color-action-primary);
-    background: var(--wiki-color-action-surface);
-  }
 }
 .checks {
   margin: 0;
@@ -383,41 +347,6 @@
 .warningText {
   color: var(--wiki-color-status-warning);
 }
-.paths {
-  display: grid;
-  gap: 0;
-  > div {
-    min-width: 0;
-    display: grid;
-    grid-template-columns: calc(var(--wiki-space-20) * 7) minmax(0, 1fr);
-    gap: var(--wiki-space-8) var(--wiki-space-16);
-    padding-block: var(--wiki-space-12);
-    border-bottom: 1px solid var(--wiki-color-border-default);
-    &:last-child {
-      border-bottom: 0;
-    }
-  }
-  dt {
-    color: var(--wiki-color-text-secondary);
-    font-size: var(--wiki-font-size-13);
-    grid-row: 1 / 3;
-    padding-top: var(--wiki-space-8);
-  }
-  dd {
-    display: flex;
-    align-items: center;
-    gap: var(--wiki-space-12);
-    margin: 0;
-    min-width: 0;
-    grid-column: 2;
-  }
-  code {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    font-size: var(--wiki-font-size-12);
-  }
-}
 @container workspace (width < 640px) {
   .scopeFields {
     grid-template-columns: 1fr;
@@ -425,16 +354,6 @@
   .checks > div {
     grid-template-columns: 1fr;
     gap: var(--wiki-space-3);
-  }
-  .paths > div {
-    grid-template-columns: minmax(0, 1fr);
-    dt {
-      grid-row: auto;
-      padding-top: 0;
-    }
-    dd {
-      grid-column: 1;
-    }
   }
 }
 
@@ -455,19 +374,12 @@
   .scopeForm .actionRow {
     padding-left: 0;
   }
-  .paths dd {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
 }
 
 .textButton {
   min-height: var(--wiki-component-control-height);
 }
 
-.provider:hover:not(:disabled):not([aria-pressed='true']) {
-  background-color: var(--wiki-color-surface-hover);
-}
 @container workspace (width < 560px) {
   .scopeFields > div {
     grid-template-columns: minmax(0, 1fr);
@@ -478,10 +390,6 @@
   }
   .scopeForm .actionRow {
     padding-left: 0;
-  }
-  .paths dd {
-    align-items: flex-start;
-    flex-wrap: wrap;
   }
 }
 
@@ -534,10 +442,4 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-@media (pointer: coarse) {
-  .provider {
-    min-height: var(--wiki-component-control-height-touch);
-  }
 }

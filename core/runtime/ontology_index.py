@@ -29,10 +29,9 @@ MAX_SCOPES = 64
 class OntologyIndexPreparer:
     """한 작업자·제한된 상태로 색인을 준비하며 저장 성공 여부에는 관여하지 않는다."""
 
-    def __init__(self, policy, *, interval=0.25, reconcile_seconds=RECONCILE_SECONDS):
+    def __init__(self, policy, *, interval=0.25):
         self.policy = policy
         self.interval = interval
-        self.reconcile_seconds = reconcile_seconds
         self._stop = Event()
         self._initial = Event()
         self._thread = None
@@ -75,16 +74,7 @@ class OntologyIndexPreparer:
                 active.add(key)
                 now = time.monotonic()
                 try:
-                    stamp = self._stamp(scope.store)
-                    with self._guard:
-                        previous = self._states.get(key)
-                        failed = self._failures.get(key)
-                        if previous is not None:
-                            self._states.move_to_end(key)
-                    if failed is not None and stamp == failed[0] and now < failed[1]:
-                        continue
-                    if (stamp is not None and previous is not None and stamp == previous[0]
-                            and now - previous[1] < self.reconcile_seconds):
+                    if self._is_current(key, self._stamp(scope.store), now):
                         continue
                     # 배경 작업은 쓰기 잠금을 오래 기다리지 않고 다음 순회에 다시 확인한다.
                     store = WikiStore(scope.store.data_dir, tracked_reads=True,
@@ -95,10 +85,7 @@ class OntologyIndexPreparer:
                                                  should_stop=self._stop.is_set)
                     snapshot = metrics.finish() if metrics is not None else {}
                     with self._guard:
-                        self._states[key] = prepared, time.monotonic()
-                        self._states.move_to_end(key)
-                        while len(self._states) > MAX_SCOPES:
-                            self._states.popitem(last=False)
+                        self._remember(self._states, key, (prepared, time.monotonic()))
                         self._counts["prepared"] += 1
                         self._failures.pop(key, None)
                     LOGGER.info(json.dumps({"event": "ontology_index_prepared",
@@ -114,10 +101,7 @@ class OntologyIndexPreparer:
                     with self._guard:
                         self._counts["failed"] += 1
                         first_failure = key not in self._failures
-                        self._failures[key] = self._stamp_or_none(scope.store), now + 5
-                        self._failures.move_to_end(key)
-                        while len(self._failures) > MAX_SCOPES:
-                            self._failures.popitem(last=False)
+                        self._remember(self._failures, key, (self._stamp_or_none(scope.store), now + 5))
                     # 정제한 유형만 기록한다. 실패를 저장 재시도나 빈 성공으로 바꾸지 않는다.
                     if first_failure:
                         LOGGER.warning("Ontology index preparation failed (%s)", type(error).__name__)
@@ -126,6 +110,26 @@ class OntologyIndexPreparer:
                     del self._states[key]
                 for key in set(self._failures) - active:
                     del self._failures[key]
+
+    def _is_current(self, key, stamp, now):
+        """바뀐 것이 없거나 방금 실패한 범위는 이번 순회에서 건너뛴다."""
+        with self._guard:
+            previous = self._states.get(key)
+            failed = self._failures.get(key)
+            if previous is not None:
+                self._states.move_to_end(key)
+        if failed is not None and stamp == failed[0] and now < failed[1]:
+            return True
+        return (stamp is not None and previous is not None and stamp == previous[0]
+                and now - previous[1] < RECONCILE_SECONDS)
+
+    @staticmethod
+    def _remember(records, key, value):
+        """가장 최근 범위만 제한된 수로 남긴다."""
+        records[key] = value
+        records.move_to_end(key)
+        while len(records) > MAX_SCOPES:
+            records.popitem(last=False)
 
     def _stamp_or_none(self, store):
         """에러 처리의 경로 검사 실패도 원래 색인 실패와 분리해 둔다."""

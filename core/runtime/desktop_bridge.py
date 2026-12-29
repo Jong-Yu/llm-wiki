@@ -223,6 +223,39 @@ def _read_stdin():
     return os.read(sys.stdin.fileno(), 65536)
 
 
+async def _forward(queue, process, stopping):
+    """Electron이 보낸 입력을 자식에게 넘기고, 입력이 끝나면 종료를 요청한다."""
+    try:
+        while block := await queue.get():
+            process.stdin.write(block)
+            await process.stdin.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        stopping.set()
+
+
+async def _watch(alive, stopping):
+    """부모 앱이 사라지면 종료를 요청한다."""
+    while alive():
+        await asyncio.sleep(0.2)
+    stopping.set()
+
+
+async def _request_stop(process, exited, grace_seconds):
+    """취소 한 줄을 보내고 자식이 스스로 끝날 시간을 준다."""
+    try:
+        process.stdin.write(CANCEL)
+        await process.stdin.drain()
+        process.stdin.close()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    try:
+        await asyncio.wait_for(asyncio.shield(exited), grace_seconds)
+    except TimeoutError:
+        pass
+
+
 async def launch(parent_pid, arguments, *, grace_seconds=10):
     if arguments[:1] == ["--"]:
         arguments = arguments[1:]
@@ -260,35 +293,12 @@ async def launch(parent_pid, arguments, *, grace_seconds=10):
                     loop.call_soon_threadsafe(stopping.set)
         threading.Thread(target=reader, daemon=True).start()
 
-        async def forward():
-            try:
-                while block := await queue.get():
-                    process.stdin.write(block)
-                    await process.stdin.drain()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-            finally:
-                stopping.set()
-
-        async def watch():
-            while alive():
-                await asyncio.sleep(0.2)
-            stopping.set()
-
-        tasks = [asyncio.create_task(forward()), asyncio.create_task(watch()),
-                 asyncio.create_task(process.wait()), asyncio.create_task(stopping.wait())]
-        await asyncio.wait(tasks[2:], return_when=asyncio.FIRST_COMPLETED)
+        exited, stopped = asyncio.create_task(process.wait()), asyncio.create_task(stopping.wait())
+        tasks = [asyncio.create_task(_forward(queue, process, stopping)),
+                 asyncio.create_task(_watch(alive, stopping)), exited, stopped]
+        await asyncio.wait((exited, stopped), return_when=asyncio.FIRST_COMPLETED)
         if process.returncode is None:
-            try:
-                process.stdin.write(CANCEL)
-                await process.stdin.drain()
-                process.stdin.close()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-            try:
-                await asyncio.wait_for(asyncio.shield(tasks[2]), grace_seconds)
-            except TimeoutError:
-                pass
+            await _request_stop(process, exited, grace_seconds)
         await _reap(process)
         return process.returncode
     finally:

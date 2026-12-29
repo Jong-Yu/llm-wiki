@@ -10,6 +10,22 @@ type CliLoginResult = {
   status: 'logged_in' | 'logged_out' | 'error';
   code?: string;
 };
+/** 제공자마다 다른 npm 진입점과 로그인 명령입니다. */
+const PROVIDER_CLI: Record<
+  AiProvider,
+  { npmEntry: string; status: string[]; login: string[] }
+> = {
+  claude: {
+    npmEntry: '@anthropic-ai/claude-code/cli.js',
+    status: ['auth', 'status'],
+    login: ['auth', 'login'],
+  },
+  codex: {
+    npmEntry: '@openai/codex/bin/codex.js',
+    status: ['login', 'status'],
+    login: ['login'],
+  },
+};
 type CliCommand = { executable: string; arguments: string[] };
 type CommandResult = { exitCode: number | null; output: string; code?: string };
 
@@ -70,9 +86,7 @@ export async function cliCommand(
   const script = join(
     dirname(cli),
     'node_modules',
-    provider === 'claude'
-      ? '@anthropic-ai/claude-code/cli.js'
-      : '@openai/codex/bin/codex.js',
+    PROVIDER_CLI[provider].npmEntry,
   );
   if (!(await isFile(script)))
     throw new Error('cli_native_executable_required');
@@ -95,7 +109,6 @@ function execute(
   executable: string,
   args: string[],
   environment: NodeJS.ProcessEnv,
-  signal?: AbortSignal,
 ): Promise<CommandResult> {
   return new Promise((resolve: (result: CommandResult) => void): void => {
     execFile(
@@ -108,21 +121,17 @@ function execute(
         timeout: 15_000,
         maxBuffer: 256 * 1024,
         windowsHide: true,
-        signal,
       },
       (error: ExecFileException | null, stdout: string): void => {
         if (!error) {
           resolve({ exitCode: 0, output: stdout });
           return;
         }
-        const code =
-          error.name === 'AbortError'
-            ? 'cli_login_cancelled'
-            : error.killed
-              ? 'cli_login_timeout'
-              : error.code === 'ENOENT'
-                ? 'cli_not_found'
-                : 'cli_login_check_failed';
+        const code = error.killed
+          ? 'cli_login_timeout'
+          : error.code === 'ENOENT'
+            ? 'cli_not_found'
+            : 'cli_login_check_failed';
         resolve({
           exitCode: typeof error.code === 'number' ? error.code : null,
           output: stdout,
@@ -137,20 +146,13 @@ function execute(
 export async function checkCliLogin(
   provider: AiProvider,
   cli: string,
-  signal?: AbortSignal,
 ): Promise<CliLoginResult> {
   try {
-    if (signal?.aborted)
-      return { status: 'error', code: 'cli_login_cancelled' };
     const command = await cliCommand(provider, cli);
     const result = await execute(
       command.executable,
-      [
-        ...command.arguments,
-        ...(provider === 'claude' ? ['auth', 'status'] : ['login', 'status']),
-      ],
+      [...command.arguments, ...PROVIDER_CLI[provider].status],
       loginEnvironment(),
-      signal,
     );
     if (result.exitCode !== 0 && result.exitCode !== 1)
       return { status: 'error', code: result.code || 'cli_login_check_failed' };
@@ -198,10 +200,7 @@ export async function openCliLoginTerminal(
 ): Promise<void> {
   const command = await cliCommand(provider, cli);
   const environment = loginEnvironment();
-  const args = [
-    ...command.arguments,
-    ...(provider === 'claude' ? ['auth', 'login'] : ['login']),
-  ];
+  const args = [...command.arguments, ...PROVIDER_CLI[provider].login];
   if (process.platform === 'darwin') {
     const assignments = Object.entries(environment)
       .filter(

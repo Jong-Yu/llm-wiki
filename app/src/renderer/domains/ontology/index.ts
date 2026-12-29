@@ -19,7 +19,7 @@ function explicitLabel(value: KnowledgeJson | undefined): string {
 export function claimTitle(
   claim: KnowledgeClaim,
   labels: { subject_label?: string; object_label?: string },
-): { title: string; named: boolean; object: string; context: string } {
+): { title: string; object: string; context: string } {
   const value = claim.reviewed_value;
   const collectionLabel =
     claim.collection === 'relation_candidates'
@@ -67,7 +67,6 @@ export function claimTitle(
     .join(' · ');
   return {
     title: context ? namedTitle + ' (' + context + ')' : namedTitle,
-    named: Boolean(subject || object),
     object,
     context,
   };

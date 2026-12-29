@@ -12,6 +12,7 @@ from core.api.errors import error_response, register_errors
 from core.api.limits import ReadApiLimits
 from core.api.router import router
 from core.api.operations import install_body_schemas
+from core.mcp.http import MAX_HTTP_REQUEST_BYTES
 from core.mcp.tenant import create_tenant_server
 from core.modules.access.policy import AccessPolicy
 from core.runtime.http_security import HTTP_HOST, HttpAccessMiddleware, transport_security_settings
@@ -30,7 +31,7 @@ def create_application(policy: AccessPolicy, *, rulesets=None, auth=None, creden
         auth = initialize_auth(policy, key_path=credential_key_path)
     mcp_app = server.streamable_http_app(
         json_response=True, stateless_http=True, host=HTTP_HOST,
-        max_request_body_size=8 * 1024 * 1024, transport_security=transport_security_settings())
+        max_request_body_size=MAX_HTTP_REQUEST_BYTES, transport_security=transport_security_settings())
     mcp_app.router.redirect_slashes = False
     index_preparer = OntologyIndexPreparer(policy) if policy.tracked_reads else None
 
@@ -59,7 +60,6 @@ def create_application(policy: AccessPolicy, *, rulesets=None, auth=None, creden
     app.state.ontology_index_preparer = index_preparer
     # multipart spool·직접 JSON 수신의 동시 자원 사용도 단일 worker에서 제한한다.
     app.state.upload_limiter = CapacityLimiter(4)
-    app.state.mcp_app = mcp_app
     app.include_router(router)
     install_body_schemas(app)
     register_errors(app)

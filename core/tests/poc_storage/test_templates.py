@@ -1,7 +1,6 @@
 """임시 워크스페이스에서 템플릿의 바이트·판본·CAS·실패 보존을 검증한다."""
 
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -26,11 +25,11 @@ class TemplateStorage(unittest.TestCase):
     def create(self, **changes):
         data = {"request_id": uuid4().hex, "name": "화면 설계서", "instructions": "근거가 없으면 질문하세요.",
                 "filename": "회사양식.pptx", "content": b"binary\x00preserved\xff"}
-        return self.templates.save(**{**data, **changes})
+        return self.templates.save(**{**data, **changes})[0]
 
     def update(self, original, **changes):
         return self.templates.save(**{"template_id": original["id"], "expected_revision": original["revision"],
-            "request_id": uuid4().hex, "name": "편집된 양식", "instructions": "새 지침", **changes})
+            "request_id": uuid4().hex, "name": "편집된 양식", "instructions": "새 지침", **changes})[0]
 
     def test_register_update_old_versions_and_archive_preserve_bytes(self):
         original = self.create()["template"]
@@ -41,7 +40,7 @@ class TemplateStorage(unittest.TestCase):
         self.assertEqual(self.templates.read(original["id"], original["revision"])[1], b"binary\x00preserved\xff")
         self.assertEqual(self.templates.read(original["id"], second["revision"])[0]["instructions"], "새 지침")
         self.assertEqual(len(list((self.root / "_templates" / original["id"] / "files").iterdir())), 2)
-        archived = self.templates.archive(original["id"], request_id=uuid4().hex, expected_revision=third["revision"])["template"]
+        archived = self.templates.archive(original["id"], request_id=uuid4().hex, expected_revision=third["revision"])[0]["template"]
         self.assertTrue(archived["archived"])
         self.assertEqual(self.templates.list()["items"], [])
         self.assertEqual(self.templates.read(original["id"], original["revision"])[0], original)
@@ -145,7 +144,7 @@ class TemplateStorage(unittest.TestCase):
         request = uuid4().hex
         first = self.create(request_id=request)["template"]
         bob = TemplateStore(SimpleNamespace(store=self.wiki, tenant="project", user_id="bob"))
-        other = bob.save(request_id=request, name="Bob", instructions="", filename="x.pdf", content=b"x")["template"]
+        other = bob.save(request_id=request, name="Bob", instructions="", filename="x.pdf", content=b"x")[0]["template"]
         self.assertNotEqual(first["id"], other["id"])
         changed_tenant = TemplateStore(SimpleNamespace(store=self.wiki, tenant="other", user_id="alice"))
         with self.assertRaises(TemplateError):

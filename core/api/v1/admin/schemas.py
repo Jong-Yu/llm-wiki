@@ -1,14 +1,12 @@
 """관리자 영역과 배정 요청의 요청 본문이다. 모든 쓰기는 읽은 정책 판본을 함께 보낸다."""
 
-from typing import Literal
 from pydantic import Field
 from core.api.schemas import Model
+from core.modules.access.policy import PERMISSION_ORDER, Permission
 
 Revision = Field(pattern=r"^[0-9a-f]{64}$")
 WorkspaceId = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
 UserId = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
-Permission = Literal["read", "source_write", "write", "ontology_write", "ontology_review", "ontology_policy",
-                     "conversation_write", "result_write", "comparison_write"]
 
 
 class CreateWorkspace(Model):
@@ -26,7 +24,7 @@ class SetMembership(Model):
     expected_revision: str = Revision
     user_id: str = UserId
     workspace_id: str = WorkspaceId
-    permissions: list[Permission] = Field(min_length=1, max_length=9)
+    permissions: list[Permission] = Field(min_length=1, max_length=len(PERMISSION_ORDER))
 
 
 class RemoveMembership(Model):

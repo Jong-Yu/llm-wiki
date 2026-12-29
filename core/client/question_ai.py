@@ -12,6 +12,7 @@ from core.common.sensitive import mask_text
 from core.client.ai.contracts import MAX_PROMPT_BYTES
 from core.client.transport import AnalysisClientError
 from core.client import question_interaction as interaction
+from core.client.question_citations import MAX_CONTENT_CHARACTERS
 
 
 def _citation(kind, fields):
@@ -32,7 +33,7 @@ def _citation(kind, fields):
 
 # 각각의 인용은 필요한 키만 받는다. 정책에 가짜 원문 인용을 요구하지 않는다.
 ANSWER_SCHEMA = {"type": "object", "additionalProperties": False,
-    "properties": {"content": {"type": "string", "minLength": 1, "maxLength": 65536},
+    "properties": {"content": {"type": "string", "minLength": 1, "maxLength": MAX_CONTENT_CHARACTERS},
         "citations": {"type": "array", "maxItems": 100, "items": {"anyOf": [
             _citation("document", ("document", "source_revision", "quote")),
             _citation("source", ("source_id", "source_version", "source_sha256", "quote")),
@@ -42,10 +43,10 @@ ANSWER_SCHEMA = {"type": "object", "additionalProperties": False,
 
 
 def question_answer_schema(handoff):
-    """v1~v3를 보존하고 웹을 명시한 v4만 외부 인용을 허용한다."""
+    """v1~v3에는 웹 인용이 없다. v4는 항상, v5·v6은 웹 근거를 넘긴 질문에서만 웹 인용을 허용한다."""
     interaction.validate_input(handoff)
     schema = deepcopy(ANSWER_SCHEMA)
-    if handoff["contract_version"] in {"personal-question-v5", "personal-question-v6"}:
+    if handoff["contract_version"] in interaction.GROUNDED_CONTRACTS:
         if interaction.can_clarify(handoff):
             schema["properties"]["clarification"] = deepcopy(interaction.CLARIFICATION_SCHEMA)
         review = _citation("review", ("document", "state_revision", "event_id", "ledger"))
@@ -114,7 +115,7 @@ def assemble_question(handoff, record, *, resumed=False, seen_turns=None):
         if value != expected or canonical_json_hash(value) != handoff["input_sha256"]:
             raise AnalysisClientError("question_input_mismatch")
         question_answer_schema(handoff)
-        if handoff["contract_version"] in {"personal-question-v5", "personal-question-v6"}:
+        if handoff["contract_version"] in interaction.GROUNDED_CONTRACTS:
             from .question_grounding import grounding_prompt
             return grounding_prompt(handoff, [])
         if resumed and "conversation_context" in value:
@@ -175,7 +176,7 @@ def answer_payload(result, *, handoff, prompt):
         execution.update(input_sha256=handoff["input_sha256"], prompt_sha256=digest,
             output_sha256=sha256(value["content"].encode("utf-8")).hexdigest())
         payload = {**value, "execution": execution}
-        if handoff["contract_version"] in {"personal-question-v5", "personal-question-v6"}:
+        if handoff["contract_version"] in interaction.GROUNDED_CONTRACTS:
             payload["evidence_ids"] = result["evidence_ids"]
             if "citation_uses" in result:
                 payload["citation_uses"] = result["citation_uses"]
@@ -184,6 +185,9 @@ def answer_payload(result, *, handoff, prompt):
         return payload
     except (KeyError, TypeError, ValueError) as error:
         raise AnalysisClientError("ai_invalid_result") from error
+
+
+SURROGATES = re.compile(r"[\ud800-\udfff]")
 
 
 def _content_prefix(raw):
@@ -211,26 +215,25 @@ def _content_prefix(raw):
             if key != "content":
                 _, index = decoder.raw_decode(raw, index)
                 continue
-            if raw[index:index + 1] != '"':
-                return None
-            start, index = index, index + 1
-            while index < len(raw):
-                if raw[index] == '"':
-                    value = json.loads(raw[start:index + 1])
-                    return value[:65536] if not re.search(r"[\ud800-\udfff]", value) else None
-                if raw[index] == "\\":
-                    width = 6 if raw[index + 1:index + 2] == "u" else 2
-                    if index + width > len(raw):
-                        break
-                    index += width
-                else:
-                    index += 1
-            value = json.loads(raw[start:index] + '"')
-            # 분할된 surrogate pair는 완성될 때까지 보류한다.
-            return value[:65536] if not re.search(r"[\ud800-\udfff]", value) else None
+            return string_prefix(raw, index)
     except (ValueError, TypeError):
         return None
     return None
+
+
+def string_prefix(raw, start):
+    """start에서 시작하는 JSON 문자열 중 완성된 escape/Unicode까지만 해독한다. 본문 상한도 지킨다."""
+    if raw[start:start + 1] != '"':
+        return None
+    index = start + 1
+    while index < len(raw) and raw[index] != '"':
+        width = 1 if raw[index] != "\\" else 6 if raw[index + 1:index + 2] == "u" else 2
+        if index + width > len(raw):
+            break
+        index += width
+    value = json.loads(raw[start:index] + '"')
+    # 분할된 surrogate pair는 완성될 때까지 보류한다.
+    return value[:MAX_CONTENT_CHARACTERS] if not SURROGATES.search(value) else None
 
 
 class AnswerPreview:
@@ -240,14 +243,9 @@ class AnswerPreview:
         self.emit, self.previous = emit, None
 
     def __call__(self, event):
-        item = event.get("item", {})
-        if event.get("type") == "agent_message":
-            raw = event.get("text")
-        elif event.get("type") in {"item.updated", "item.completed"} and item.get("type") == "agent_message":
-            raw = item.get("text")
-        else:
+        if event.get("type") != "agent_message":
             return
-        value = _content_prefix(raw)
+        value = _content_prefix(event.get("text"))
         if value is not None and value != self.previous:
             self.previous = value
             self.emit("answer_preview", content=value, saved=False, origin="client_reported")

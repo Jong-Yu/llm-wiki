@@ -3,18 +3,20 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { aiArguments } from './personalAi';
-import {
-  assertPersonalRuntime,
-  createLocalExecution,
-  runPersonalCommand,
-} from './personalProcess';
-import type { LocalExecution } from './personalProcess';
-import type { QuestionRuntime } from './QuestionRunService';
+import { createLocalExecution, runPersonalCommand } from './personalProcess';
+import type { LocalExecution, PersonalRuntime } from './personalProcess';
+import type { PersonalAi } from './personalAi';
 import { parseQuestionWebSearchResult } from '@contracts/questionRuns.contract';
 import type {
   QuestionWebSearchInput,
   QuestionWebSearchResult,
 } from '@contracts/questionRuns.contract';
+
+/** 공개 웹 조사에 필요한 개인 실행기·AI와 보호 작업 폴더입니다. */
+export type WebResearchRuntime = PersonalRuntime & {
+  ai: PersonalAi;
+  privateRoot: string;
+};
 
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const AI_TIMEOUT_SECONDS = 60;
@@ -68,18 +70,16 @@ function readResearchResult(
 
 /** 인증정보 없이 이번 질문 또는 명시 검색어만 별도 개인 AI와 공개 페이지 읽기에 전달합니다. */
 export async function researchPublicWeb(
-  runtime: QuestionRuntime,
-  input: string | QuestionWebSearchInput,
+  runtime: WebResearchRuntime,
+  request: QuestionWebSearchInput,
   signal: AbortSignal,
 ): Promise<QuestionWebSearchResult> {
-  const request = typeof input === 'string' ? { query: input } : input;
   const questionBased = request.question !== undefined;
   const text = request.question ?? request.query;
   const query = request.query ?? null;
   const fallbackQuery = query ?? '질문 기반 웹 검색 (검색어 미확인)';
   let execution: LocalExecution | null = null;
   try {
-    await assertPersonalRuntime(runtime);
     execution = await createLocalExecution(runtime, runtime.privateRoot);
     const inputFile = join(
       execution.workDirectory,

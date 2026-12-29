@@ -39,7 +39,6 @@ export function mergeReviewQueuePages(
     ...next,
     items,
     scopeComplete: next.scopeComplete && (previous?.scopeComplete ?? true),
-    complete: next.complete && (previous?.scopeComplete ?? true),
     truncated: next.truncated || (previous?.truncated ?? false),
     skipped: [...skipped.values()],
     messages: [...new Set([...(previous?.messages ?? []), ...next.messages])],

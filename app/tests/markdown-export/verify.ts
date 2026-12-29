@@ -12,7 +12,6 @@ import { MarkdownExportService, saveMarkdownExport } from '../../src/main/backen
 import { registerFileExportHandlers } from '../../src/main/ipc/registerFileExportHandlers';
 import { markdownExportFilename, markdownExportResultSchema } from '../../src/shared/contracts/fileExports.contract';
 import type { DesktopMarkdownExportRequest, MarkdownExportResult } from '../../src/shared/contracts/fileExports.contract';
-import { verifyFileUi } from '../web-test/fileUi';
 
 /** Excel 정밀도를 넘는 소수는 원문으로, 안전한 소수는 숫자로 저장합니다. */
 async function verifyXlsxDecimals(): Promise<void> {
@@ -159,8 +158,7 @@ async function run(): Promise<void> {
     },
     isAnalysisCurrent: (): boolean => current,
   };
-  const service = new MarkdownExportService(connection, {
-    choose: async (
+  const service = new MarkdownExportService(connection, async (
       parent: BrowserWindow,
       filename: string,
     ): Promise<SaveDialogReturnValue> => {
@@ -169,8 +167,7 @@ async function run(): Promise<void> {
       assert.equal(filename, '수정 중인_제목.md');
       return choose();
     },
-    save: saveMarkdownExport,
-  });
+  );
   const unregister = registerFileExportHandlers(
     (): BrowserWindow | null => selected,
     renderer,
@@ -355,7 +352,8 @@ async function run(): Promise<void> {
         .length,
       1,
     );
-    assert(['first', 'second'].includes(await readFile(destination, 'utf8')));
+    const kept = await readFile(destination, 'utf8');
+    assert(['first', 'second'].includes(kept));
     assert(
       !(await readdir(output)).some((name: string): boolean =>
         name.startsWith('.wiki-export-'),
@@ -369,8 +367,7 @@ async function run(): Promise<void> {
     assert.equal(markdownExportFilename('보고서', 'pdf'), '보고서.pdf');
     let askedFormat = '';
     let askedName = '';
-    const formatService = new MarkdownExportService(connection, {
-      choose: async (
+    const formatService = new MarkdownExportService(connection, async (
         _parent: BrowserWindow,
         filename: string,
         format?: string,
@@ -379,16 +376,18 @@ async function run(): Promise<void> {
         askedFormat = format ?? '';
         return { canceled: false, filePath: destination };
       },
-      save: saveMarkdownExport,
-    });
-    const formatted = await formatService.exportMarkdown(
-      { ...request, title: '형식', format: 'txt' },
-      window,
-      (): boolean => true,
     );
+    // 이미 있는 파일은 덮어쓰지 않습니다.
+    failed(
+      await formatService.exportMarkdown(
+        { ...request, title: '형식', format: 'txt' },
+        window,
+        (): boolean => true,
+      ),
+      'file_save_failed',
+    );
+    assert.equal(await readFile(destination, 'utf8'), kept);
     destination = join(output, 'plain.txt');
-    assert(formatted.ok || formatted.error.code === 'file_save_failed');
-    destination = join(output, 'plain2.txt');
     const plain = await formatService.exportMarkdown(
       { ...request, title: '형식', format: 'txt' },
       window,
@@ -408,13 +407,11 @@ async function run(): Promise<void> {
     checks += 2;
 
     // DOCX·PDF: 내장 변환기가 올바른 파일 시그니처로 저장하고, 원본 HTML은 실행 글자로 남지 않습니다.
-    const converting = new MarkdownExportService(connection, {
-      choose: async (): Promise<SaveDialogReturnValue> => ({
+    const converting = new MarkdownExportService(connection, async (): Promise<SaveDialogReturnValue> => ({
         canceled: false,
         filePath: destination,
       }),
-      save: saveMarkdownExport,
-    });
+    );
     {
       const body =
         '# 제목\n\n본문 **굵게** 한글\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>\n';
@@ -506,9 +503,8 @@ print(json.dumps(lines))
     assert.equal(markdownExportFilename('LPT9'), '_LPT9.md');
     assert.equal(markdownExportFilename('..'), 'result.md');
     checks++;
-    checks += await verifyFileUi();
     console.log(
-      `PASS: ${checks} Markdown export service/IPC and file UI checks`,
+      `PASS: ${checks} Markdown export service/IPC checks`,
     );
   } catch (error: unknown) {
     console.error(error);

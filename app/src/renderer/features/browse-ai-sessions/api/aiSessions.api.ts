@@ -1,5 +1,6 @@
 import { sessionScope } from '@contracts/access.contract';
 import type { AnalysisJob } from '@contracts/analysis.contract';
+import { questionSaveUncertain } from '@contracts/questionRuns.contract';
 import type {
   QuestionSession,
   QuestionDetail,
@@ -26,18 +27,25 @@ export type SessionFilter = {
   sourceVersion: string | null;
   document: string | null;
 };
-export type SessionCursors = {
-  analysis: string | null;
-  question: string | null;
-  comparison: string | null;
-};
+export type SessionCursors = Record<SessionItem['kind'], string | null>;
 export type SessionPage = {
   items: SessionItem[];
   cursors: SessionCursors;
   hasGaps: boolean;
-  incomplete: boolean;
   messages: string[];
 };
+/** 한 종류의 목록에서 읽은 항목과 다음 커서·빠진 범위입니다. */
+type SessionPart = {
+  items: SessionItem[];
+  cursor: string | null;
+  hasGaps: boolean;
+  messages: string[];
+};
+type AnalysisList = Awaited<ReturnType<typeof analysisGateway.list>>;
+type QuestionList = Awaited<ReturnType<typeof questionRunsGateway.list>>;
+type ComparisonList = Awaited<
+  ReturnType<typeof knowledgeComparisonsGateway.list>
+>;
 
 /** 접근 거부는 부분 조회와 분리해 이미 표시한 목록도 숨기도록 전달합니다. */
 export class SessionScopeError extends Error {
@@ -180,16 +188,11 @@ export function analysisStatus(job: AnalysisJob): string {
 /** 질문의 저장 미확인 상태를 일반 완료와 구분합니다. */
 export function questionStatus(detail: QuestionDetail): string {
   if (
+    questionSaveUncertain(detail) ||
     detail.receipts.some(
       (receipt: QuestionDetail['receipts'][number]): boolean =>
-        receipt.state === 'pending_reconcile' || receipt.saved === null,
-    ) ||
-    (detail.local.requestId !== null &&
-      !detail.receipts.some(
-        (receipt: QuestionDetail['receipts'][number]): boolean =>
-          receipt.request_id === detail.local.requestId &&
-          receipt.saved !== null,
-      ))
+        receipt.state === 'pending_reconcile',
+    )
   )
     return '저장 결과 확인 필요';
   if (detail.local.status === 'stopping') return '중단 중';
@@ -227,20 +230,176 @@ export function questionTitle(content: string): string {
   return Array.from(first).slice(0, 90).join('');
 }
 
+/** 이번에 읽지 않은 종류이며 빠진 자료로 세지 않습니다. */
+const skippedPart: SessionPart = {
+  items: [],
+  cursor: null,
+  hasGaps: false,
+  messages: [],
+};
+
+/** 목록을 읽지 못한 종류는 빈 성공 대신 빠진 범위로 남깁니다. */
+function failedPart(message: string): SessionPart {
+  return { items: [], cursor: null, hasGaps: true, messages: [message] };
+}
+
+/** 고른 원본·판본·문서와 일치하는 분석 작업만 남깁니다. */
+function matchesFilter(job: AnalysisJob, filter: SessionFilter): boolean {
+  return (
+    (!filter.sourceId || job.source_ref.source_id === filter.sourceId) &&
+    (!filter.sourceVersion ||
+      job.source_ref.source_version === filter.sourceVersion) &&
+    (!filter.document ||
+      job.targets.some(
+        (target: AnalysisJob['targets'][number]): boolean =>
+          target.document === filter.document,
+      ))
+  );
+}
+
+function analysisPart(
+  result: PromiseSettledResult<AnalysisList | null>,
+  filter: SessionFilter,
+): SessionPart {
+  if (result.status === 'rejected')
+    return failedPart('분석 작업 목록을 읽지 못했습니다.');
+  if (!result.value) return skippedPart;
+  if (!result.value.ok) return failedPart(result.value.error.message);
+  const page = result.value.data;
+  const messages: string[] = [];
+  if (page.requiresRefresh)
+    messages.push('분석 목록이 변경되었습니다. 새로고침해 다시 확인해 주세요.');
+  if (page.skippedCount)
+    messages.push(`읽지 못한 분석 작업 ${page.skippedCount}개`);
+  const items: SessionItem[] = [];
+  for (const job of page.items) {
+    if (!matchesFilter(job, filter)) continue;
+    const documents = job.targets
+      .map((target: AnalysisJob['targets'][number]): string => target.document)
+      .join(', ');
+    items.push({
+      id: job.job_id,
+      kind: 'analysis',
+      title: job.registration?.title ?? (documents || '원본 분석'),
+      status: analysisStatus(job),
+      target: documents || '등록 원본',
+      href: `/jobs?jobId=${encodeURIComponent(job.job_id)}`,
+      createdAt: job.created_at,
+    });
+  }
+  return {
+    items,
+    cursor: page.requiresRefresh ? null : page.nextCursor,
+    hasGaps:
+      (!page.complete && page.nextCursor === null) ||
+      page.truncated ||
+      page.skippedCount > 0 ||
+      page.requiresRefresh,
+    messages,
+  };
+}
+
+/** 질문 하나의 상세를 읽고 접근 거부가 아닌 실패는 이동할 수 없는 항목으로 남깁니다. */
+async function questionItem(
+  scope: QuestionSession,
+  item: { id: string; title: string; created_at: string },
+): Promise<SessionItem> {
+  const unreadable = (status: string, target: string): SessionItem => ({
+    id: item.id,
+    kind: 'question',
+    title: questionTitle(item.title),
+    status,
+    target,
+    href: null,
+    createdAt: item.created_at,
+  });
+  try {
+    const result = await questionRunsGateway.read({
+      ...scope,
+      questionRunId: item.id,
+    });
+    if (!result.ok) {
+      throwIfScopeError(result.error);
+      return unreadable('대상 확인 불가', result.error.message);
+    }
+    return {
+      id: item.id,
+      kind: 'question',
+      title: questionTitle(result.data.question),
+      status: questionStatus(result.data),
+      target: 'AI 대화',
+      href: `/chat?conversationId=${encodeURIComponent(result.data.conversationId)}&questionRunId=${item.id}`,
+      createdAt: item.created_at,
+    };
+  } catch (cause: unknown) {
+    throwIfScopeError(cause);
+    return unreadable('조회 실패', '현재 연결을 확인한 뒤 다시 조회해 주세요.');
+  }
+}
+
+async function questionPart(
+  result: PromiseSettledResult<QuestionList | null>,
+  scope: QuestionSession,
+): Promise<SessionPart> {
+  if (result.status === 'rejected')
+    return failedPart('질문 작업 목록을 읽지 못했습니다.');
+  if (!result.value) return skippedPart;
+  if (!result.value.ok) return failedPart(result.value.error.message);
+  const page = result.value.data;
+  const items: SessionItem[] = [];
+  // 많은 작업을 한꺼번에 재조회하지 않도록 상세 읽기의 동시 수를 제한합니다.
+  for (let offset = 0; offset < page.items.length; offset += 4)
+    items.push(
+      ...(await Promise.all(
+        page.items
+          .slice(offset, offset + 4)
+          .map((item: (typeof page.items)[number]): Promise<SessionItem> =>
+            questionItem(scope, item),
+          ),
+      )),
+    );
+  return {
+    items,
+    cursor: page.nextCursor,
+    // 현재 질문 계약의 incomplete는 complete/truncated/skipped만 반영하며 커서는 별도입니다.
+    hasGaps:
+      page.incomplete ||
+      items.some((item: SessionItem): boolean => item.href === null),
+    messages: [],
+  };
+}
+
+function comparisonPart(
+  result: PromiseSettledResult<ComparisonList | null>,
+): SessionPart {
+  if (result.status === 'fulfilled' && !result.value) return skippedPart;
+  if (result.status === 'rejected' || !result.value?.ok)
+    return failedPart('관련 지식 찾기 기록을 읽지 못했습니다.');
+  const page = result.value.data;
+  // 이어 읽을 커서가 있으면 "더 불러오기"로 해결되므로 빠진 자료로 세지 않습니다.
+  const unreadable = page.incomplete && page.nextCursor === null;
+  return {
+    items: page.items.map((item: (typeof page.items)[number]): SessionItem => ({
+      id: item.id,
+      kind: 'comparison',
+      title: item.document,
+      status: comparisonStatus(item.status),
+      target: item.document,
+      href: `/sessions?comparisonId=${encodeURIComponent(item.id)}&document=${encodeURIComponent(item.document)}`,
+      createdAt: item.created_at,
+    })),
+    cursor: page.nextCursor,
+    hasGaps: unreadable,
+    messages: unreadable ? ['관련 지식 찾기 기록 일부를 읽지 못했습니다.'] : [],
+  };
+}
+
 /** 서버에 저장된 분석과 질문의 한 페이지를 읽고 각각의 불완전 범위를 남깁니다. */
 export async function readSessionPage(
   scope: QuestionSession,
   filter: SessionFilter,
   cursors: SessionCursors | null,
 ): Promise<SessionPage> {
-  const items: SessionItem[] = [];
-  const messages: string[] = [];
-  const next: SessionCursors = {
-    analysis: null,
-    question: null,
-    comparison: null,
-  };
-  let hasGaps = false;
   const includeQuestions = !filter.sourceId && !filter.document;
   const results = await Promise.allSettled([
     cursors === null || cursors.analysis
@@ -270,176 +429,19 @@ export async function readSessionPage(
     if (result.status === 'rejected') throwIfScopeError(result.reason);
     else if (result.value?.ok === false) throwIfScopeError(result.value.error);
   }
-  const analyses = results[0];
-  if (analyses.status === 'fulfilled' && analyses.value?.ok) {
-    const page = analyses.value.data;
-    next.analysis = page.requiresRefresh ? null : page.nextCursor;
-    hasGaps ||=
-      (!page.complete && page.nextCursor === null) ||
-      page.truncated ||
-      page.skippedCount > 0 ||
-      page.requiresRefresh;
-    if (page.requiresRefresh)
-      messages.push(
-        '분석 목록이 변경되었습니다. 새로고침해 다시 확인해 주세요.',
-      );
-    if (page.skippedCount)
-      messages.push(`읽지 못한 분석 작업 ${page.skippedCount}개`);
-    for (const job of page.items) {
-      if (filter.sourceId && job.source_ref.source_id !== filter.sourceId)
-        continue;
-      if (
-        filter.sourceVersion &&
-        job.source_ref.source_version !== filter.sourceVersion
-      )
-        continue;
-      if (
-        filter.document &&
-        !job.targets.some(
-          (target: AnalysisJob['targets'][number]): boolean =>
-            target.document === filter.document,
-        )
-      )
-        continue;
-      items.push({
-        id: job.job_id,
-        kind: 'analysis',
-        title:
-          job.registration?.title ??
-          (job.targets
-            .map(
-              (target: AnalysisJob['targets'][number]): string =>
-                target.document,
-            )
-            .join(', ') ||
-            '원본 분석'),
-        status: analysisStatus(job),
-        target:
-          job.targets
-            .map(
-              (target: AnalysisJob['targets'][number]): string =>
-                target.document,
-            )
-            .join(', ') || '등록 원본',
-        href: `/jobs?jobId=${encodeURIComponent(job.job_id)}`,
-        createdAt: job.created_at,
-      });
-    }
-  } else if (analyses.status === 'rejected' || analyses.value?.ok === false) {
-    hasGaps = true;
-    messages.push(
-      analyses.status === 'fulfilled' && analyses.value?.ok === false
-        ? analyses.value.error.message
-        : '분석 작업 목록을 읽지 못했습니다.',
-    );
-  }
-  const questions = results[1];
-  if (questions.status === 'fulfilled' && questions.value?.ok) {
-    const page = questions.value.data;
-    next.question = page.nextCursor;
-    // 현재 질문 계약의 incomplete는 complete/truncated/skipped만 반영하며 커서는 별도입니다.
-    hasGaps ||= page.incomplete;
-    // 많은 작업을 한꺼번에 재조회하지 않도록 상세 읽기의 동시 수를 제한합니다.
-    for (let offset = 0; offset < page.items.length; offset += 4) {
-      const group = page.items.slice(offset, offset + 4);
-      const details = await Promise.allSettled(
-        group.map(
-          async (item: (typeof page.items)[number]): Promise<SessionItem> => {
-            const result = await questionRunsGateway.read({
-              ...scope,
-              questionRunId: item.id,
-            });
-            if (!result.ok) {
-              throwIfScopeError(result.error);
-              return {
-                id: item.id,
-                kind: 'question',
-                title: questionTitle(item.title),
-                status: '대상 확인 불가',
-                target: result.error.message,
-                href: null,
-                createdAt: item.created_at,
-              };
-            }
-            return {
-              id: item.id,
-              kind: 'question',
-              title: questionTitle(result.data.question),
-              status: questionStatus(result.data),
-              target: 'AI 대화',
-              href: `/chat?conversationId=${encodeURIComponent(result.data.conversationId)}&questionRunId=${item.id}`,
-              createdAt: item.created_at,
-            };
-          },
-        ),
-      );
-      details.forEach(
-        (result: PromiseSettledResult<SessionItem>, index: number): void => {
-          if (result.status === 'fulfilled') {
-            items.push(result.value);
-            hasGaps ||= result.value.href === null;
-          } else {
-            throwIfScopeError(result.reason);
-            const item = group[index];
-            if (item)
-              items.push({
-                id: item.id,
-                kind: 'question',
-                title: questionTitle(item.title),
-                status: '조회 실패',
-                target: '현재 연결을 확인한 뒤 다시 조회해 주세요.',
-                href: null,
-                createdAt: item.created_at,
-              });
-            hasGaps = true;
-          }
-        },
-      );
-    }
-  } else if (questions.status === 'rejected' || questions.value?.ok === false) {
-    hasGaps = true;
-    messages.push(
-      questions.status === 'fulfilled' && questions.value?.ok === false
-        ? questions.value.error.message
-        : '질문 작업 목록을 읽지 못했습니다.',
-    );
-  }
-  const comparisons = results[2];
-  if (comparisons.status === 'fulfilled' && comparisons.value?.ok) {
-    const page = comparisons.value.data;
-    next.comparison = page.nextCursor;
-    // 이어 읽을 커서가 있으면 "더 불러오기"로 해결되므로 빠진 자료로 세지 않습니다.
-    const unreadable = page.incomplete && page.nextCursor === null;
-    hasGaps ||= unreadable;
-    if (unreadable)
-      messages.push('관련 지식 찾기 기록 일부를 읽지 못했습니다.');
-    for (const item of page.items)
-      items.push({
-        id: item.id,
-        kind: 'comparison',
-        title: item.document,
-        status: comparisonStatus(item.status),
-        target: item.document,
-        href: `/sessions?comparisonId=${encodeURIComponent(item.id)}&document=${encodeURIComponent(item.document)}`,
-        createdAt: item.created_at,
-      });
-  } else if (
-    comparisons.status === 'rejected' ||
-    comparisons.value?.ok === false
-  ) {
-    hasGaps = true;
-    messages.push('관련 지식 찾기 기록을 읽지 못했습니다.');
-  }
+  const analysis = analysisPart(results[0], filter);
+  const question = await questionPart(results[1], scope);
+  const comparison = comparisonPart(results[2]);
   await assertSessionScope(scope);
+  const parts = [analysis, question, comparison];
   return {
-    items,
-    cursors: next,
-    hasGaps,
-    incomplete:
-      hasGaps ||
-      next.analysis !== null ||
-      next.question !== null ||
-      next.comparison !== null,
-    messages,
+    items: parts.flatMap((part: SessionPart): SessionItem[] => part.items),
+    cursors: {
+      analysis: analysis.cursor,
+      question: question.cursor,
+      comparison: comparison.cursor,
+    },
+    hasGaps: parts.some((part: SessionPart): boolean => part.hasGaps),
+    messages: parts.flatMap((part: SessionPart): string[] => part.messages),
   };
 }

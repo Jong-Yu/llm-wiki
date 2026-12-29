@@ -152,8 +152,10 @@ def grounded_step(schema, prompt, answer, scenario):
             step["content"] = "답변해 주신 조건을 원래 양식에 반영했습니다.\n\n```wiki-template-result\n" + json.dumps(plan, ensure_ascii=False) + "\n```"
     elif scenario in {"근거", "정상"}:
         reads = data.get("evidence_reads", [])
+        # 고정한 문서를 훑은 결과는 근거 ID 목록 없이 고른 구절만 담는다.
         identifiers = list(dict.fromkeys(identifier for read in reads
-            for identifier in read.get("result", {}).get("evidence_ids", [])))
+            for identifier in read["result"].get("evidence_ids",
+                [item["evidence_id"] for item in read["result"].get("items", []) if "evidence_id" in item])))
         materials = data.get("materials", {})
         documents = materials.get("documents", [])
         if identifiers:
@@ -312,16 +314,18 @@ def main():
     schema_path = option(arguments, "--output-schema")
     result_path = option(arguments, "--output-last-message")
     schema = json.load(open(schema_path, encoding="utf-8")) if schema_path else {}
-    searching = "terms" in schema.get("properties", {})
+    scanning = set(schema.get("properties", {})) == {"evidence_ids"}
+    # 답을 쓰지 않는 준비 호출(검색어 확장·고정한 문서 훑기)이다.
+    searching = scanning or "terms" in schema.get("properties", {})
     log({"scenario": scenario, "resumed": resumed, "searching": searching, "arguments": arguments,
          "ephemeral": os.environ.get("WIKI_FAKE_THREAD_EPHEMERAL") == "1" or "--ephemeral" in arguments,
          "prompt_chars": len(prompt), "question": question[:200]})
 
-    # 검색어 확장 호출은 모든 시나리오에서 무난히 성공시키되, 실패 시나리오는 이 단계부터 실패시킨다.
-    if scenario == "로그인실패":
+    # 문서 훑기는 늘 성공시켜 답변 단계의 실패를 확인하고, 검색어 확장은 이 단계부터 실패시킨다.
+    if scenario == "로그인실패" and not scanning:
         sys.stderr.write("not logged in\n")
         return 1
-    if scenario == "비정상종료":
+    if scenario == "비정상종료" and not scanning:
         emit({"type": "thread.started", "thread_id": str(uuid.uuid4())})
         return 3
     if scenario == "느림" and not searching:
@@ -330,7 +334,7 @@ def main():
         time.sleep(float(config().get("delay_seconds", 4)))
     if scenario == "무응답" and not searching:
         time.sleep(3600)
-    if scenario == "멈춤":
+    if scenario == "멈춤" and not scanning:
         time.sleep(3600)
 
     thread_id = arguments[arguments.index("resume") + 1] if resumed else str(uuid.uuid4())
@@ -355,7 +359,9 @@ def main():
         return 1
     if scenario == "도구호출" and not searching:
         emit({"type": "item.completed", "item": {"id": "i1", "type": "command_execution", "command": "ls"}})
-    if searching:
+    if scanning:
+        value = {"evidence_ids": [item["evidence_id"] for item in json.loads(prompt.rsplit("\n", 1)[-1])["passages"]][:40]}
+    elif searching:
         value = {"terms": ["센서", "경고", "온도"]}
     elif scenario == "빈답변":
         value = {"content": "", "citations": []}

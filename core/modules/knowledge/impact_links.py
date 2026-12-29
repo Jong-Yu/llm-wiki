@@ -26,7 +26,7 @@ def collect_links(ctx):
         # second fragment may still exist even when its edge was deduped.
         # Prove absence against the bounded current source, not its output.
         current_targets, current_links_complete = set(), True
-        for index, (href, _) in enumerate(_source_links(ctx.sources[ctx.document].content, parsed=current_parsed)):
+        for index, (href, _) in enumerate(_source_links(current_parsed)):
             if index >= contracts.MAX_CONNECTION_LINKS:
                 current_links_complete = False
                 ctx.skip(ctx.document, "link_budget", "current_source")
@@ -52,7 +52,7 @@ def collect_links(ctx):
                 continue
             current_targets.add(name)
         seen = set()
-        for index, (href, evidence) in enumerate(_source_links(ctx.old_source.content, parsed=old_parsed)):
+        for index, (href, evidence) in enumerate(_source_links(old_parsed)):
             if index >= contracts.MAX_CONNECTION_LINKS:
                 ctx.skip(ctx.document, "link_budget", "baseline_source")
                 break

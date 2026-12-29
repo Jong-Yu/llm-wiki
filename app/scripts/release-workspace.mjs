@@ -224,6 +224,34 @@ export async function lockPackageOutput(appRoot, output) {
   return lockRelease(appRoot);
 }
 
+/** 처음 본 그대로인 이전 배포만 지웁니다. 마지막 목록 조회 뒤 생긴 파일은 건드리지 않습니다. */
+async function removePreviousRelease(path, files, before) {
+  assertSame(before, await inventory(path));
+  for (const name of files) {
+    const current = await lstat(path, { bigint: true });
+    if (current.dev !== before.dev || current.ino !== before.ino)
+      throw new Error('정리 중 배포 폴더가 바뀌었습니다.');
+    const artifact = join(path, name);
+    assertSame(before.children.get(name), await inventory(artifact));
+    await unlink(artifact);
+  }
+  await rmdir(path);
+}
+
+/** 패키징 도구가 남긴 작은 설정·로그만 실행 기록에 복사합니다. */
+async function keepDiagnostics(output, recordDirectory) {
+  for (const entry of await readdir(output)) {
+    if (!/^builder.*\.(?:ya?ml|json|log)$/.test(entry)) continue;
+    if (!(await lstat(join(output, entry))).isFile()) continue;
+    const diagnostics = await plainDirectory(recordDirectory, 'diagnostics');
+    await copyFile(
+      join(output, entry),
+      join(diagnostics, entry),
+      constants.COPYFILE_EXCL,
+    );
+  }
+}
+
 /** 한 실행의 임시 작업·진단·출력 교체를 묶고 다른 실행의 자료는 건드리지 않습니다. */
 export async function createReleaseWorkspace(appRoot) {
   const releaseRoot = await plainDirectory(appRoot, 'release');
@@ -322,17 +350,7 @@ export async function createReleaseWorkspace(appRoot) {
           const path = join(releaseRoot, entry);
           const files = await previousReleaseFiles(path, entry, before);
           if (files) {
-            assertSame(before, await inventory(path));
-            // 마지막 목록 조회 뒤 생긴 파일은 건드리지 않고 빈 폴더만 지웁니다.
-            for (const name of files) {
-              const current = await lstat(path, { bigint: true });
-              if (current.dev !== before.dev || current.ino !== before.ino)
-                throw new Error('정리 중 배포 폴더가 바뀌었습니다.');
-              const artifact = join(path, name);
-              assertSame(before.children.get(name), await inventory(artifact));
-              await unlink(artifact);
-            }
-            await rmdir(path);
+            await removePreviousRelease(path, files, before);
             state.removed.push(entry);
           } else {
             // 알 수 없는 기존 기록·사용자 파일은 삭제하지 않고 별도로 보존합니다.
@@ -361,21 +379,7 @@ export async function createReleaseWorkspace(appRoot) {
             failures.push(failure);
           }
         };
-        await attempt(async () => {
-          for (const entry of await readdir(output)) {
-            if (!/^builder.*\.(?:ya?ml|json|log)$/.test(entry)) continue;
-            if (!(await lstat(join(output, entry))).isFile()) continue;
-            const diagnostics = await plainDirectory(
-              recordDirectory,
-              'diagnostics',
-            );
-            await copyFile(
-              join(output, entry),
-              join(diagnostics, entry),
-              constants.COPYFILE_EXCL,
-            );
-          }
-        });
+        await attempt(() => keepDiagnostics(output, recordDirectory));
         if (pending)
           await attempt(() =>
             rm(pending, { recursive: true, force: true, maxRetries: 3 }),

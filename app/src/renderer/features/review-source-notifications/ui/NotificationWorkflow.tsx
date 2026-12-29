@@ -27,6 +27,11 @@ import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
   ErrorState,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
   Hint,
   Input,
   Popover,
@@ -36,6 +41,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from '@renderer/shared/ui/kit';
+import { RegistrationUpdateReview } from '@renderer/domains/documents';
 import { contentText, notificationSession } from '../model/notificationView';
 import type { NotificationDetail } from '../model/notificationView';
 import {
@@ -892,6 +898,31 @@ function NotificationWorkflowContent({
           </div>
         )}
       </form>
+      <Dialog
+        open={!!model.update}
+        onOpenChange={(open: boolean): void => {
+          if (!open) model.settleUpdate(false);
+        }}
+      >
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>이미 있는 문서에 이어서 저장합니다</DialogTitle>
+            <DialogDescription>
+              확인하기 전에는 지금 문서를 바꾸지 않습니다.
+            </DialogDescription>
+          </DialogHeader>
+          {model.update && (
+            <RegistrationUpdateReview
+              preview={model.update}
+              busy={false}
+              onConfirm={(): void =>
+                model.settleUpdate(model.update?.base_revision ?? false)
+              }
+              onCancel={(): void => model.settleUpdate(false)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

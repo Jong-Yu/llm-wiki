@@ -212,12 +212,7 @@ function ImportWorkspace({
   if (!replacementSession && parameters.get('input') !== 'text')
     return <ImportBatchForm scope={scope} onRefreshScope={onRefreshScope} />;
   return (
-    <ImportDocumentForm
-      session={session}
-      scope={scope}
-      returnTo={returnTo}
-      textOnly={!replacementSession}
-    />
+    <ImportDocumentForm session={session} scope={scope} returnTo={returnTo} />
   );
 }
 

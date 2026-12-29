@@ -251,14 +251,11 @@ function bodyLines(block: TextBlock): string[] {
   );
 }
 
-/**
- * 제목(H1)은 표지, H2는 슬라이드, H3 이하는 슬라이드 안의 굵은 줄입니다.
- * 내용이 많으면 같은 제목에 "(계속)"을 붙여 슬라이드를 나누고, 표는 셀 줄 수와 행 높이에 맞춰 별도 슬라이드에 둡니다.
- */
-export function slidesFrom(
+/** H1과 첫 문단은 표지로, 나머지는 H2마다 절로 나눕니다. 첫 H2 앞의 글은 '개요' 절이 됩니다. */
+function coverAndSections(
   blocks: OutlineBlock[],
   fallbackTitle: string,
-): { title: string; subtitle: string; slides: Slide[] } {
+): { title: string; subtitle: string; sections: Slide[] } {
   let title = fallbackTitle;
   let index = 0;
   const first = blocks[0];
@@ -291,105 +288,112 @@ export function slidesFrom(
     }
   }
   if (cover.length) sections.unshift({ title: '개요', blocks: cover });
+  return { title, subtitle, sections };
+}
+
+/** 한 절을 여러 장으로 나눕니다. 이어지는 장에는 "(계속)"을, 표와 그림에는 별도 장을 씁니다. */
+function sectionSlides(section: Slide): Slide[] {
   const slides: Slide[] = [];
-  for (const section of sections) {
-    // 표와 제목의 영역을 분리합니다. 두 줄에도 안 들어가는 절 제목은 전문을 먼저 싣습니다.
-    const { width, height, fullHeight, fontSize, compactSize, lineSpacing } =
-      SLIDE_HEADING;
-    const suffix = ' (계속)';
-    let label = section.title;
-    const compactLines = wrapText(label + suffix, width, compactSize);
-    if (compactLines.length * compactSize * lineSpacing > height * 72) {
-      const fullLines = wrapText(label, width, fontSize);
-      const perPage = Math.floor((fullHeight * 72) / (fontSize * lineSpacing));
-      for (let start = 0; start < fullLines.length; start += perPage)
-        slides.push({
-          title: fullLines.slice(start, start + perPage).join('\n'),
-          titleLayout: 'full',
-          blocks: [],
-        });
-      label = fullLines[0]!.trimEnd() + '…';
-    }
-    const heading = (
-      continued: boolean,
-    ): Pick<Slide, 'title' | 'titleLayout'> => {
-      const text = continued ? label + suffix : label;
-      if (wrapText(text, width, fontSize).length === 1) return { title: text };
-      return {
-        title: wrapText(text, width, compactSize).join('\n'),
-        titleLayout: 'compact',
-      };
-    };
-    let page: OutlineBlock[] = [];
-    let lines = 0;
-    let usedHeight = 0;
-    let part = 0;
-    const flush = (table?: TablePage): void => {
-      if (!page.length) return;
+  // 표와 제목의 영역을 분리합니다. 두 줄에도 안 들어가는 절 제목은 전문을 먼저 싣습니다.
+  const { width, height, fullHeight, fontSize, compactSize, lineSpacing } =
+    SLIDE_HEADING;
+  const suffix = ' (계속)';
+  let label = section.title;
+  const compactLines = wrapText(label + suffix, width, compactSize);
+  if (compactLines.length * compactSize * lineSpacing > height * 72) {
+    const fullLines = wrapText(label, width, fontSize);
+    const perPage = Math.floor((fullHeight * 72) / (fontSize * lineSpacing));
+    for (let start = 0; start < fullLines.length; start += perPage)
       slides.push({
-        ...heading(part > 0),
-        blocks: page,
-        ...(table
-          ? {
-              tableColumnWidths: table.widths,
-              tableCaption: table.caption,
-            }
-          : {}),
+        title: fullLines.slice(start, start + perPage).join('\n'),
+        titleLayout: 'full',
+        blocks: [],
       });
-      part += 1;
-      page = [];
-      lines = 0;
-      usedHeight = 0;
+    label = fullLines[0]!.trimEnd() + '…';
+  }
+  const heading = (
+    continued: boolean,
+  ): Pick<Slide, 'title' | 'titleLayout'> => {
+    const text = continued ? label + suffix : label;
+    if (wrapText(text, width, fontSize).length === 1) return { title: text };
+    return {
+      title: wrapText(text, width, compactSize).join('\n'),
+      titleLayout: 'compact',
     };
-    if (!section.blocks.length) {
-      if (label === section.title)
-        slides.push({ ...heading(false), blocks: [] });
+  };
+  let page: OutlineBlock[] = [];
+  let lines = 0;
+  let usedHeight = 0;
+  let part = 0;
+  const flush = (table?: TablePage): void => {
+    if (!page.length) return;
+    slides.push({
+      ...heading(part > 0),
+      blocks: page,
+      ...(table
+        ? {
+            tableColumnWidths: table.widths,
+            tableCaption: table.caption,
+          }
+        : {}),
+    });
+    part += 1;
+    page = [];
+    lines = 0;
+    usedHeight = 0;
+  };
+  if (!section.blocks.length) {
+    if (label === section.title) slides.push({ ...heading(false), blocks: [] });
+    return slides;
+  }
+  for (const block of section.blocks) {
+    if (block.kind === 'table') {
+      flush();
+      for (const table of tablePages(block.rows)) {
+        page = [{ kind: 'table', rows: table.rows }];
+        flush(table);
+      }
       continue;
     }
-    for (const block of section.blocks) {
-      if (block.kind === 'table') {
-        flush();
-        for (const table of tablePages(block.rows)) {
-          page = [{ kind: 'table', rows: table.rows }];
-          flush(table);
-        }
-        continue;
-      }
-      if (block.kind === 'diagram') {
-        flush();
-        page = [block];
-        flush();
-        continue;
-      }
-      const wrapped = bodyLines(block);
-      const step = bodyTextStyle(block).lineSpacing + SLIDE_BODY.paraSpaceAfter;
-      const perPage = Math.min(
-        MAX_LINES,
-        Math.floor((SLIDE_BODY.h * 72) / step),
-      );
-      for (let start = 0; start < wrapped.length; start += perPage) {
-        const chunk = wrapped.slice(start, start + perPage);
-        const size = chunk.length * step;
-        if (
-          start > 0 ||
-          lines + chunk.length > MAX_LINES ||
-          usedHeight + size > SLIDE_BODY.h * 72
-        )
-          flush();
-        // 목록의 강제 줄바꿈은 새 번호를 만들므로 한 쪽 안에서는 자동 줄바꿈을 씁니다.
-        page.push({
-          ...block,
-          text: chunk.join(block.kind === 'item' ? '' : '\n'),
-        });
-        lines += chunk.length;
-        usedHeight += size;
-      }
+    if (block.kind === 'diagram') {
+      flush();
+      page = [block];
+      flush();
+      continue;
     }
-    flush();
+    const wrapped = bodyLines(block);
+    const step = bodyTextStyle(block).lineSpacing + SLIDE_BODY.paraSpaceAfter;
+    const perPage = Math.min(MAX_LINES, Math.floor((SLIDE_BODY.h * 72) / step));
+    for (let start = 0; start < wrapped.length; start += perPage) {
+      const chunk = wrapped.slice(start, start + perPage);
+      const size = chunk.length * step;
+      if (
+        start > 0 ||
+        lines + chunk.length > MAX_LINES ||
+        usedHeight + size > SLIDE_BODY.h * 72
+      )
+        flush();
+      // 목록의 강제 줄바꿈은 새 번호를 만들므로 한 쪽 안에서는 자동 줄바꿈을 씁니다.
+      page.push({
+        ...block,
+        text: chunk.join(block.kind === 'item' ? '' : '\n'),
+      });
+      lines += chunk.length;
+      usedHeight += size;
+    }
   }
-  return {
-    title,
-    subtitle,
-    slides,
-  };
+  flush();
+  return slides;
+}
+
+/**
+ * 제목(H1)은 표지, H2는 슬라이드, H3 이하는 슬라이드 안의 굵은 줄입니다.
+ * 내용이 많으면 같은 제목에 "(계속)"을 붙여 슬라이드를 나누고, 표는 셀 줄 수와 행 높이에 맞춰 별도 슬라이드에 둡니다.
+ */
+export function slidesFrom(
+  blocks: OutlineBlock[],
+  fallbackTitle: string,
+): { title: string; subtitle: string; slides: Slide[] } {
+  const { title, subtitle, sections } = coverAndSections(blocks, fallbackTitle);
+  return { title, subtitle, slides: sections.flatMap(sectionSlides) };
 }

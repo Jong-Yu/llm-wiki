@@ -1,30 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { build } from 'vite';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadModule } from '../../../../../tests/loadModule.mjs';
 
-const root = fileURLToPath(new URL('../../../../..', import.meta.url));
-const result = await build({
-  configFile: false,
-  logLevel: 'silent',
-  root,
-  resolve: {
-    alias: {
-      '@contracts': resolve(root, 'src/shared/contracts'),
-      '@renderer': resolve(root, 'src/renderer'),
-    },
-  },
-  ssr: { noExternal: true },
-  build: {
-    write: false,
-    ssr: fileURLToPath(new URL('./useOntologyExploration.ts', import.meta.url)),
-    rolldownOptions: { output: { format: 'es' } },
-  },
-});
-const output = Array.isArray(result) ? result[0].output : result.output;
-const chunk = output.find((item) => item.type === 'chunk' && item.isEntry);
-assert.ok(chunk);
 const {
   graphFromSeeds,
   explorationLabel,
@@ -32,8 +9,10 @@ const {
   explorationSeedIsStale,
   explorationEndpointKey,
   resolveExplorationAnchor,
-} = await import(
-  `data:text/javascript;base64,${Buffer.from(chunk.code).toString('base64')}`
+} = await loadModule(
+  import.meta.url,
+  './explorationGraph.ts',
+  './explorationSeeds.ts',
 );
 
 function concept(document, id, revision = 'a') {
@@ -53,7 +32,6 @@ function seed(concept, concepts, edges, total) {
     edges,
     total,
     cursor: null,
-    incomplete: false,
     stale: false,
   };
 }

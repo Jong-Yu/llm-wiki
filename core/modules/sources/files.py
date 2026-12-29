@@ -4,20 +4,18 @@
 # 경로 검사 → 정규 파일 확인 → 크기 제한을 지키며 읽기/쓰기를 수행한다.
 
 from contextlib import contextmanager
-import errno
-import fcntl
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import stat
 import tempfile
-import time
 
+from core.common.cleanup import cleanup_detail
 from core.common.json_codec import canonical_json_bytes
 from core.common.read_changes import before_change, bind_lock
 from core.common.read_metrics import increment, span
-from core.modules.documents.store import StorageBusyError
+from core.modules.documents.store import lock_exclusive
 from . import contracts as limits
 from .contracts import SourceCorruptError, SourceLimitError
 
@@ -58,19 +56,7 @@ def coordination(store, *, create=False):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise SourceCorruptError("The registration lock must be regular.")
         with span("lock_wait"):
-            deadline = time.monotonic() + store.lock_timeout_seconds
-            # 시스템 시계가 보정돼도 경과 시간용 시계로 대기 시간을 제한한다.
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError as error:
-                    if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
-                        raise
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise StorageBusyError(store.lock_timeout_seconds) from error
-                    time.sleep(min(0.05, remaining))
+            lock_exclusive(fd, store.lock_timeout_seconds)
         with bind_lock(store, "registration", fd), span("lock_hold"):
             yield
     finally:
@@ -164,9 +150,8 @@ def write_json(store, path, value, *, maximum=None, staging_dir=None):
             except OSError as error:
                 if primary is None:
                     raise
-                primary.cleanup_failures = [*getattr(primary, "cleanup_failures", []), {
-                    "path": temporary.relative_to(store.data_dir).as_posix(),
-                    "error_type": type(error).__name__, "errno": error.errno}]
+                primary.cleanup_failures = [*getattr(primary, "cleanup_failures", []),
+                                            cleanup_detail(store.data_dir, temporary, error)]
 
 
 def entries(store, directory, *, maximum=None, exclude=None):
@@ -194,30 +179,29 @@ def entries(store, directory, *, maximum=None, exclude=None):
 def incoming_usage(store):
     """수신 중인 원본의 크기를 합산한다. 등록을 마친 원본은 합계로 막지 않는다."""
     total = count = 0
-    for root in (store.data_dir / "_incoming",):
-        stack = [(root, 0)]
-        # stack에는 (다음에 살필 폴더, 깊이)를 넣는다. 재귀 호출 대신 반복으로 탐색 범위를 제한한다.
-        while stack:
-            directory, depth = stack.pop()
-            if depth > 4:
-                raise SourceCorruptError("Source storage nesting is invalid.")
-            for name in entries(store, directory, maximum=limits.MAX_SCAN_ENTRIES):
-                count += 1
-                if count > limits.MAX_SCAN_ENTRIES:
-                    raise SourceLimitError("The source scan limit was reached.")
-                path = directory / name
-                try:
-                    info = path.stat(follow_symlinks=False)
-                except FileNotFoundError:
-                    # 다른 요청이 목록 조회 직후 수신 파일을 정리할 수 있다.
-                    continue
-                if stat.S_ISDIR(info.st_mode):
-                    stack.append((path, depth + 1))
-                elif stat.S_ISREG(info.st_mode):
-                    if name not in {"manifest.json", "catalog.json"}:
-                        total += info.st_size
-                else:
-                    raise SourceCorruptError("Source storage contains a nonregular file.")
+    stack = [(store.data_dir / "_incoming", 0)]
+    # stack에는 (다음에 살필 폴더, 깊이)를 넣는다. 재귀 호출 대신 반복으로 탐색 범위를 제한한다.
+    while stack:
+        directory, depth = stack.pop()
+        if depth > 4:
+            raise SourceCorruptError("Source storage nesting is invalid.")
+        for name in entries(store, directory, maximum=limits.MAX_SCAN_ENTRIES):
+            count += 1
+            if count > limits.MAX_SCAN_ENTRIES:
+                raise SourceLimitError("The source scan limit was reached.")
+            path = directory / name
+            try:
+                info = path.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                # 다른 요청이 목록 조회 직후 수신 파일을 정리할 수 있다.
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                stack.append((path, depth + 1))
+            elif stat.S_ISREG(info.st_mode):
+                if name not in {"manifest.json", "catalog.json"}:
+                    total += info.st_size
+            else:
+                raise SourceCorruptError("Source storage contains a nonregular file.")
     return total
 
 

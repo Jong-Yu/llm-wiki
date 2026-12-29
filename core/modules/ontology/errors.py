@@ -20,6 +20,11 @@ class _ContextBudgetError(ValueError):
     """An entire component does not fit the remaining capture budget."""
 
 
+def _scan_error(error):
+    """자료를 읽는 단계의 오류 코드: 읽기 예산 소진을 잘못된 입력과 구분한다."""
+    return "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
+
+
 def _connection_error(error: Exception) -> str:
     """Only bounded, non-sensitive codes leave a partial connection query."""
     # 예외 종류를 고정 오류 코드로 바꾼다. error의 원문에는 서버 경로가 포함될 수 있으므로 그대로 내보내지 않는다.

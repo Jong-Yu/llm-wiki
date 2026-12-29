@@ -15,6 +15,7 @@ import {
   notificationSourceSchema,
 } from '@contracts/notifications.contract';
 import type { NotificationRecoverImagesResult } from '@contracts/notifications.contract';
+import { cliScopeArguments } from './cliScope';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import { apiFailure } from './readApi';
 import { aiArguments, personalAi } from './personalAi';
@@ -274,12 +275,7 @@ export class SourceImageRecoveryService {
           '-B',
           '-m',
           'tools.source_image_recovery_cli',
-          '--server',
-          context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-          '--tenant',
-          context.selection.tenant,
-          '--profile',
-          context.selection.profile,
+          ...cliScopeArguments(context),
           '--token-file',
           execution.tokenFile,
           '--work-dir',

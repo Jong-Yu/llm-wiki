@@ -59,6 +59,7 @@ _RESIDENT_NAME = re.compile(r"주민|외국인\s?등록|거소\s?신고|resident
 # 표에서 이름표만 있는 칸·줄
 _CELL_NAME = re.compile(rf"[*_`\s]*(?:[가-힣A-Za-z0-9]+[ \t]){{0,2}}(?i:(?:초기|임시|관리자|기본|접속|로그인|테스트|운영|사용자|DB|WAS|서버)*(?:[A-Za-z0-9.]{{1,20}}[_.\-]){{0,4}}{_NAME})"
                         r"[*_`\s:：]*(?:\([^()\n]{0,20}\))?[*_`\s:：]*")
+_PAIR_REST = re.compile(r"[ \t]*[/,]")
 _PAIRED = re.compile(r"(?i:ID|아이디|계정|user(?:name)?)[ \t]*(?:/|,|·|및|&)[ \t]*\0")
 _CELL_PAIR = re.compile(rf"[*_`\s]*(?i:{_PAIR_NAME})[*_`\s:：]*")
 
@@ -105,7 +106,7 @@ def _mixed(value):
     return letters and bool(re.search(r"\d", value)) or bool(re.search(r"[!@#$%^&*+=?~]", value)) and bool(re.search(r"\w", value))
 
 
-def _secret(value, *, key=False, after="", strict=False, quoted=False):
+def _secret(value, *, key, after="", strict, quoted=False):
     """이름표 뒤의 후보가 실제 값인지 판단한다. strict는 이름표와 값 사이에 구분 기호가 없는 자리다."""
     if len(value) < (8 if key else 4) or _described(value) or _CODE_ID.fullmatch(value) or _MARK.search(value):
         return False
@@ -149,18 +150,18 @@ class _Masker:
         after = match.string[end:end + 24]
         if group != "plain" and (re.search(r"[가-힣]", value) or value != value.strip() or " " in value and not _mixed(value)):
             return match[0]
-        if ("/" in raw or re.match(r"[ \t]*[/,]", match.string[end:])) and _PAIRED.search(match.string[max(0, match.start() - 24):match.start()] + "\0"):
+        if ("/" in raw or _PAIR_REST.match(match.string, end)) and _PAIRED.search(match.string[max(0, match.start() - 24):match.start()] + "\0"):
             return match[0]  # "ID/PW: 아이디 / 값"은 _PAIR가 이미 뒤쪽 값만 가렸다.
         if not _secret(value, key=key, after=after, strict=strict, quoted=group != "plain"):
             return match[0]
         offset = match.start()
         return match[0][:start - offset] + self.label(KEY if key else PASSWORD, value) + match[0][end - offset:]
 
-    def _plain(self, kind, *, check=True):
+    def _plain(self, kind):
         def replace(match):
             value = match["plain"] if kind == KEY else _candidate(match["plain"])
-            if check and (_described(value) or len(value) < 3 or _MARK.search(value)
-                          or re.fullmatch(r"(?i:pass(?:word|wd)?|pwd?|secret)", value)):
+            if (_described(value) or len(value) < 3 or _MARK.search(value)
+                    or re.fullmatch(r"(?i:pass(?:word|wd)?|pwd?|secret)", value)):
                 return match[0]
             start = match.start("plain") - match.start()
             return match[0][:start] + self.label(kind, value) + match[0][start + len(value):]

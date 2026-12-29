@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { JSX } from 'react';
 import type {
   KnowledgeJson,
@@ -37,10 +38,19 @@ const activityLabels: Record<string, string> = {
 };
 
 /** 기록의 업무상 이유·인용·시각·실제 검토 대상을 참조값 대신 표시합니다. */
-export function ProposalActivity({
+export const ProposalActivity = memo(function ProposalActivity({
   items,
   record,
 }: ProposalActivityProps): JSX.Element {
+  // 같은 ID가 여러 번 있으면 첫 관계를 보입니다.
+  const claims = new Map<KnowledgeJson, ProposalClaim>();
+  if (
+    items.some((item: KnowledgeValue): boolean =>
+      Array.isArray(item.reviewed_claim_ids),
+    )
+  )
+    for (const claim of record.preview_claims)
+      if (!claims.has(claim.claim_id)) claims.set(claim.claim_id, claim);
   return (
     <ol>
       {items.map((item: KnowledgeValue, index: number): JSX.Element => {
@@ -105,10 +115,7 @@ export function ProposalActivity({
                 <ul>
                   {reviewed.map(
                     (id: KnowledgeJson, selected: number): JSX.Element => {
-                      const claim = record.preview_claims.find(
-                        (value: ProposalClaim): boolean =>
-                          value.claim_id === id,
-                      );
+                      const claim = claims.get(id);
                       return (
                         <li key={selected}>
                           {claim ? (
@@ -134,10 +141,10 @@ export function ProposalActivity({
       })}
     </ol>
   );
-}
+});
 
 /** 보존된 추출 결과의 전체 업무 내용과 원문·판단을 구조화해서 제공합니다. */
-export function ProposalRecordDetails({
+export const ProposalRecordDetails = memo(function ProposalRecordDetails({
   record,
 }: ProposalRecordDetailsProps): JSX.Element {
   return (
@@ -225,4 +232,4 @@ export function ProposalRecordDetails({
       )}
     </>
   );
-}
+});

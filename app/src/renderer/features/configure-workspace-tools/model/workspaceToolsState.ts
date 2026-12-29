@@ -3,7 +3,12 @@ import type {
   ConnectionProtection,
 } from '@contracts/connection.contract';
 
-export type ToolsFailure = { title: string; detail: string };
+export type ToolsFailure = {
+  title: string;
+  detail: string;
+  /** 이 서버에 없는 이름으로 로그인했는지입니다. */
+  accountNotFound?: boolean;
+};
 type ConnectionFailure = Extract<ConnectionResult, { ok: false }>['error'];
 
 /** 원문 오류나 토큰을 화면에 재출력하지 않고 공개 오류 코드로 다음 행동을 안내합니다. */
@@ -27,6 +32,7 @@ export function describeToolsConnectionFailure(
   if (error.code === 'unauthorized' || error.status === 401)
     return {
       title: '로그인하지 못했습니다',
+      accountNotFound: true,
       detail:
         // 시안 LG-07: 계정을 찾지 못했음을 알리고 이름 확인이나 회원가입으로 안내합니다.
         '이 서버에서 계정을 찾을 수 없습니다. 이름을 확인하거나 회원가입하세요.',

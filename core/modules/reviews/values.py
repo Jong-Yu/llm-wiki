@@ -138,3 +138,12 @@ def _target_entities(value, entities):
                for name in ("source_entity", "attributed_to"))
     return [deepcopy(entity) for entity in entities if entity["id"] in ids]
 
+
+def _targets_of(values, entities):
+    """여러 값이 가리키는 개체를 처음 나온 순서대로 한 번씩 모은다."""
+    found = {}
+    for value in values:
+        for entity in _target_entities(value, entities):
+            found.setdefault(entity["id"], entity)
+    return list(found.values())
+

@@ -4,6 +4,7 @@
 다른 범위나 폴더로 바꾸어 덮어쓰지 않는다. 토큰·대화 내용은 저장하지 않는다.
 """
 
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
@@ -29,6 +30,20 @@ def _directory(value, *, create=False):
         return private_directory(path)
     except OSError as error:
         raise AnalysisClientError("comparison_session_ref_unsafe") from error
+
+
+@contextmanager
+def private_draft(root, record):
+    """기록을 임시 파일에 끝까지 쓴 뒤 그 경로를 건넨다. 최종 이름으로 공개하는 방식은 쓰는 쪽이 정한다."""
+    temporary = root / ("." + uuid4().hex + ".part")
+    try:
+        with os.fdopen(open_new(temporary), "wb") as stream:
+            stream.write(canonical_json_bytes(record))
+            stream.flush()
+            os.fsync(stream.fileno())
+        yield temporary
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def binding(*, server, tenant, user_id, profile, document, job_id=None):
@@ -86,19 +101,12 @@ class SessionRefs:
                   "session_directory": str(_directory(source))}
         root = _directory(self.directory, create=True)
         destination = root / name
-        temporary = root / ("." + uuid4().hex + ".part")
-        try:
-            with os.fdopen(open_new(temporary), "wb") as stream:
-                stream.write(canonical_json_bytes(record))
-                stream.flush()
-                os.fsync(stream.fileno())
+        with private_draft(root, record) as temporary:
             try:
                 os.link(temporary, destination)
             except FileExistsError:
                 if self._read(destination) != record:
                     raise AnalysisClientError("comparison_session_binding_mismatch") from None
-        finally:
-            temporary.unlink(missing_ok=True)
         return record
 
     def resolve(self, *, scope, provider, session_id):

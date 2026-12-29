@@ -12,6 +12,7 @@ from hashlib import sha256
 import re
 import stat
 from threading import Lock
+from core.common.access import access_dict
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.storage_layout import personal_root
 from core.modules.sources import files
@@ -51,6 +52,23 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def personal_actor(scope):
+    """기록에 남길 작성자. 기존 기록과 지문이 같도록 비어 있는 access_revision은 넣지 않는다."""
+    actor = access_dict(scope)
+    if not actor.get("access_revision"):
+        actor.pop("access_revision", None)
+    return actor
+
+
+def is_replay(record, request_id, payload):
+    """이미 받은 요청인지 알린다. 같은 요청 ID로 다른 내용을 보내면 충돌이다."""
+    if request_id not in record["requests"]:
+        return False
+    if record["requests"][request_id] != canonical_json_hash(payload):
+        raise PersonalConflictError()
+    return True
+
+
 def conversation_summary(value):
     """대화 목록의 상태: 비어 있음·답 기다림(waiting)·답함(answered)·실패(failed)와 마지막 답 ID."""
     events = value["events"]
@@ -88,6 +106,10 @@ class PersonalStore:
         identifier(record_id)
         return self._select_path(self.root / kind / f"{record_id}.json",
                                  self.legacy_root / kind / f"{record_id}.json")
+
+    def record_id(self, kind, request_id):
+        """생성 요청에서 안정적으로 계산한 기록 ID. 식이 바뀌면 기존 영수증을 찾지 못한다."""
+        return sha256(f"{kind}:{self.scope.tenant}:{self.scope.user_id}:{request_id}".encode()).hexdigest()[:32]
 
     def _select_path(self, *paths):
         present = [path for path in paths if files.checked(self.store, path).exists()]
@@ -143,7 +165,10 @@ class PersonalStore:
             return {"record": value, "revision": canonical_json_hash(value), "sharing": "personal"}
 
     def _listed(self, kind, record_id):
-        """목록 한 줄을 만든다. 파일이 그대로면 앞서 확인한 줄을 다시 써서 기록이 많아도 느려지지 않게 한다."""
+        """목록 한 줄을 만든다. 파일이 그대로면 앞서 확인한 줄을 다시 써서 기록이 많아도 느려지지 않게 한다.
+
+        다시 쓰는 줄이므로 호출자는 고치지 않고, 응답에 넣을 때 복사한다.
+        """
         path = self._path(kind, record_id)
         state = path.stat(follow_symlinks=False)
         version = (state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns)
@@ -159,7 +184,7 @@ class PersonalStore:
                 if len(_LISTED) >= _LISTED_ENTRIES:
                     _LISTED.clear()
                 _LISTED[key] = found
-        return dict(found[1]), deepcopy(found[2])
+        return found[1], found[2]
 
     def list(self, kind, *, scope_key, limit=20, cursor=None):
         """자기 폴더만 탐색하고 페이지를 사용자·관점·현재 목록 기준에 묶는다."""
@@ -173,7 +198,8 @@ class PersonalStore:
                     raise PersonalCorruptError("Unexpected personal record")
                 item, summary = self._listed(kind, name[:-5])
                 values.append(item)
-                summaries[item["id"]] = summary
+                if summary is not None:
+                    summaries[item["id"]] = summary
             basis = canonical_json_hash(values)
             scope = canonical_json_hash([scope_key, kind, self.scope.user_id])
             after = ""
@@ -224,14 +250,15 @@ class PersonalStore:
             present = {name[:-5] for name in self._names("conversations")}
             updated = {key: item for key, item in reads.items() if key in present}
             updated[record_id] = answer_id
-            if updated != reads:
+            changed = updated != reads
+            if changed:
                 files.write_json(self.store, self._reads_path(), {"schema_version": 1, "reads": updated})
-            return {"record_id": record_id, "read_answer_id": answer_id, "changed": updated != reads}
+            return {"record_id": record_id, "read_answer_id": answer_id, "changed": changed}
 
     def create(self, kind, request_id, payload, data, actor, *, before_commit):
-        """같은 요청 ID의 결과를 확인하도록 생성 ID를 요청에서 안정적으로 계산한다."""
+        """같은 요청 ID를 다시 받으면 새로 만들지 않고 처음 만든 기록을 돌려준다."""
         identifier(request_id)
-        record_id = sha256(f"{kind}:{self.scope.tenant}:{self.scope.user_id}:{request_id}".encode()).hexdigest()[:32]
+        record_id = self.record_id(kind, request_id)
         with self._coordination(create=True):
             before_commit()
             try:
@@ -260,7 +287,7 @@ class PersonalStore:
         """
         identifier(request_id)
         if record_id is None:
-            record_id = sha256(f"{kind}:{self.scope.tenant}:{self.scope.user_id}:{request_id}".encode()).hexdigest()[:32]
+            record_id = self.record_id(kind, request_id)
         with self._coordination():
             value = self._read(kind, record_id)
             fingerprint = value["requests"].get(request_id)
@@ -289,16 +316,11 @@ class PersonalStore:
         identifier(request_id)
         value = self._read(kind, record_id)
         before_commit()
-        fingerprint = canonical_json_hash(payload)
-        if request_id in value["requests"]:
-            if value["requests"][request_id] != fingerprint:
-                raise PersonalConflictError()
+        # 재전송이면 당시 영수증을 그대로 돌려준다.
+        if is_replay(value, request_id, payload):
             return {"record": value, "revision": canonical_json_hash(value), "changed": False, "replayed": True}
         if canonical_json_hash(value) != expected_revision:
             raise PersonalConflictError()
-        # 재전송이면 당시 영수증을 그대로 돌려주고 새 요청만 현재 검토를 대조한다.
-        if callable(event):
-            event = event()
         # 질문 실행의 마지막 한 칸은 답변 저장·취소·실패 기록에 남겨 둔다.
         limit = MAX_EVENTS
         if kind == "question-runs" and event["runtime"]["status"] == "running":
@@ -309,7 +331,7 @@ class PersonalStore:
         added = {**deepcopy(event), "id": request_id, "recorded_at": timestamp(), "actor": actor, "previous_hash": previous}
         added["hash"] = canonical_json_hash(added)
         value["events"].append(added)
-        value["requests"][request_id] = fingerprint
+        value["requests"][request_id] = canonical_json_hash(payload)
         if publish_basis is not None:
             # 다시 지울 수 없는 근거를 공개하기 전에 대화 크기와 현재 권한까지 확인한다.
             if len(canonical_json_bytes(value)) > MAX_CONVERSATION_BYTES:

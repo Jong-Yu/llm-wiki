@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { JSX } from 'react';
 import type {
   ProposalRecord,
@@ -60,7 +61,7 @@ function RelationRow({ item, record }: RelationRowProps): JSX.Element {
 }
 
 /** 이전 추출과 새 추출을 "추가 · 사라짐 · 그대로" 세 묶음으로 비교합니다. */
-export function ProposalComparison({
+export const ProposalComparison = memo(function ProposalComparison({
   previous,
   next,
 }: ProposalComparisonProps): JSX.Element {
@@ -135,4 +136,4 @@ export function ProposalComparison({
       </p>
     </section>
   );
-}
+});

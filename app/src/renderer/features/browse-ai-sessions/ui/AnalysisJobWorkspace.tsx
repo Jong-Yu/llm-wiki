@@ -1,6 +1,6 @@
 import { useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { documentDisplayName } from '@renderer/domains/documents';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
 import { Check, InfoIcon, RefreshCwIcon, TriangleAlert } from 'lucide-react';
@@ -11,12 +11,8 @@ import {
 } from '@renderer/shared/lib/formatTimestamp';
 import type {
   AnalysisDetail,
-  AnalysisExecutionInspection,
-  AnalysisDetailResult,
   AnalysisReceipt,
 } from '@contracts/analysis.contract';
-import type { QuestionSession } from '@contracts/questionRuns.contract';
-import { analysisGateway } from '@renderer/platform/analysis';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   Alert,
@@ -30,15 +26,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '@renderer/shared/ui/kit';
-import {
-  analysisStatus,
-  assertSessionScope,
-  type AnalysisSource,
-  readAnalysisSource,
-  readSessionScope,
-  SessionScopeError,
-  throwIfScopeError,
-} from '../api/aiSessions.api';
+import { useAnalysisJob } from '../model/useAnalysisJob';
 import { AnalysisJobSkeleton } from './AnalysisJobSkeleton';
 import styles from './AiSessions.module.scss';
 import { KnowledgeComparisons } from './KnowledgeComparisons';
@@ -52,14 +40,7 @@ const BLOCKER_LABELS: Record<string, string> = {
   input_revalidation_required: '원본이 바뀌었는지 다시 확인해야 합니다',
   personal_ai_execution_required: '이 PC의 AI로 다시 실행해야 합니다',
 };
-type AnalysisJobWorkspaceProps = {
-  jobId: string | null;
-  embedded?: boolean;
-  workflowReturnTo?: string;
-  onDetailChange?: (detail: AnalysisDetail) => void;
-  allowExecution?: boolean;
-};
-type JobOperation = 'prepare' | 'execute' | 'stop' | 'cancel';
+type AnalysisJobWorkspaceProps = { jobId: string | null };
 
 /** 같은 분석 기준의 저장 요청과 영수증을 맞춰 문서별 필수 결과를 확인합니다. */
 function outputStatus({ job, receipts }: AnalysisDetail): string {
@@ -99,250 +80,65 @@ function outputStatus({ job, receipts }: AnalysisDetail): string {
     : '현재 반영 여부 확인 필요';
 }
 
+/** 완료·실패·진행 중을 배지 색으로 구분하며 확인이 필요한 상태는 주의색입니다. */
+function statusTone(
+  status: string,
+): 'success' | 'destructive' | 'info' | 'warning' | 'neutral' {
+  if (status === '' || status === '취소됨') return 'neutral';
+  if (status === '완료') return 'success';
+  if (status === '실패' || status === '결과 거부됨') return 'destructive';
+  if (status === '실행 중' || status.startsWith('저장 완료')) return 'info';
+  return 'warning';
+}
+
 /** 저장된 분석 작업을 직접 열고 조회·실행 준비·명시 실행·결과 확인을 같은 화면에서 처리합니다. */
 export function AnalysisJobWorkspace({
   jobId,
-  embedded = false,
-  workflowReturnTo,
-  onDetailChange,
-  allowExecution = true,
 }: AnalysisJobWorkspaceProps): JSX.Element {
   const active = useWorkspaceActivity();
-  const [detail, setDetail] = useState<AnalysisDetail | null>(null);
-  const [inspection, setInspection] =
-    useState<AnalysisExecutionInspection | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const {
+    valid,
+    detail,
+    inspection,
+    source: original,
+    status,
+    finished,
+    running,
+    error,
+    busy,
+    confirmCancel,
+    setConfirmCancel,
+    read,
+    operate,
+  } = useAnalysisJob(jobId, active);
   const cancelConfirmationId = useId();
   const cancelTrigger = useRef<HTMLButtonElement>(null);
   const cancelHeading = useRef<HTMLHeadingElement>(null);
   const statusHeading = useRef<HTMLHeadingElement>(null);
-  const scope = useRef<QuestionSession | null>(null);
-  const pending = useRef(false);
-  const generation = useRef(0);
-  const mounted = useRef(true);
-  const valid = jobId !== null && /^[a-f0-9]{32}$/.test(jobId);
-  useEffect((): void => {
-    if (detail) onDetailChange?.(detail);
-  }, [detail, onDetailChange]);
-  const resultState = workflowReturnTo ? { workflowReturnTo } : undefined;
-
-  const read = useCallback((): Promise<void> => {
-    if (!jobId || !/^[a-f0-9]{32}$/.test(jobId) || pending.current)
-      return Promise.resolve();
-    const request = ++generation.current;
-    pending.current = true;
-    return readSessionScope()
-      .then(async (session: QuestionSession): Promise<void> => {
-        if (!mounted.current || request !== generation.current) return;
-        setBusy(true);
-        setError(null);
-        setInspection(null);
-        const result = await analysisGateway.read({
-          connectionId: session.connectionId,
-          jobId,
-        });
-        await assertSessionScope(session);
-        if (!mounted.current || request !== generation.current) return;
-        if (!result.ok) {
-          throwIfScopeError(result.error);
-          throw new Error(result.error.message);
-        }
-        if (result.data.job.job_id !== jobId)
-          throw new Error('요청한 작업의 응답을 확인할 수 없습니다.');
-        scope.current = session;
-        setDetail(result.data);
-        setInspection(null);
-      })
-      .catch((cause: unknown): void => {
-        if (mounted.current && request === generation.current) {
-          // 접근 범위 오류는 이전 판본의 상세·실행 준비까지 폐기합니다.
-          if (cause instanceof SessionScopeError) {
-            scope.current = null;
-            setDetail(null);
-            setInspection(null);
-            setConfirmCancel(false);
-          }
-          setError(
-            cause instanceof Error ? cause.message : '작업을 읽지 못했습니다.',
-          );
-        }
-      })
-      .finally((): void => {
-        if (mounted.current && request === generation.current) {
-          pending.current = false;
-          setBusy(false);
-        }
-      });
-  }, [jobId]);
-
-  useEffect((): (() => void) => {
-    mounted.current = true;
-    return (): void => {
-      mounted.current = false;
-      generation.current += 1;
-      pending.current = false;
-    };
-  }, []);
-  useEffect((): void => {
-    if (active) void read();
-  }, [active, read]);
-
-  const running =
-    detail?.local.status === 'running' || detail?.job.lease_status === 'active';
-  useEffect((): (() => void) | undefined => {
-    if (!active || !running || error) return;
-    const timer = window.setInterval((): void => {
-      void read();
-    }, 1500);
-    return (): void => window.clearInterval(timer);
-  }, [active, running, error, read]);
-
   // 같은 화면의 확인 영역으로 이동하고 닫을 때 원래 행동으로 돌아갑니다.
   useEffect((): void => {
     if (confirmCancel && active) cancelHeading.current?.focus();
   }, [confirmCancel, active]);
 
-  /** 조회한 작업 판본을 고정하고 오류 뒤에는 실행 준비를 다시 요구합니다. */
-  async function operate(operation: JobOperation): Promise<void> {
-    if (!allowExecution) return;
-    const session = scope.current;
-    if (!session || !detail || !jobId || pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      await assertSessionScope(session);
-      const request = { connectionId: session.connectionId, jobId };
-      if (operation === 'prepare') {
-        const result = await analysisGateway.inspectExecution(request);
-        await assertSessionScope(session);
-        if (!mounted.current) return;
-        if (!result.ok) {
-          throwIfScopeError(result.error);
-          throw new Error(result.error.message);
-        }
-        if (result.data.detail.job.job_id !== jobId)
-          throw new Error('요청한 작업의 실행 준비를 확인할 수 없습니다.');
-        setInspection(result.data);
-        setDetail(result.data.detail);
-      } else {
-        let result: AnalysisDetailResult;
-        if (operation === 'execute') {
-          if (!inspection?.mode || inspection.blockers.length) return;
-          result = await analysisGateway.execute({
-            ...request,
-            expectedJobRevision: inspection.detail.job.job_revision,
-            mode: inspection.mode,
-          });
-        } else if (operation === 'stop')
-          result = await analysisGateway.stopLocal(request);
-        else
-          result = await analysisGateway.cancel({
-            ...request,
-            expectedJobRevision: detail.job.job_revision,
-          });
-        await assertSessionScope(session);
-        if (!mounted.current) return;
-        setInspection(null);
-        if (!result.ok) {
-          throwIfScopeError(result.error);
-          throw new Error(result.error.message);
-        }
-        if (result.data.job.job_id !== jobId)
-          throw new Error('요청한 작업의 처리 결과를 확인할 수 없습니다.');
-        setDetail(result.data);
-        setConfirmCancel(false);
-        if (operation === 'cancel' && active)
-          requestAnimationFrame((): void => statusHeading.current?.focus());
-      }
-    } catch (cause: unknown) {
-      if (mounted.current) {
-        setInspection(null);
-        if (cause instanceof SessionScopeError) {
-          scope.current = null;
-          setDetail(null);
-          setConfirmCancel(false);
-        }
-        setError(
-          `${cause instanceof Error ? cause.message : '요청 결과를 확인하지 못했습니다.'} 작업 상태를 다시 읽은 뒤 확인해 주세요.`,
-        );
-      }
-    } finally {
-      pending.current = false;
-      if (mounted.current) setBusy(false);
-    }
+  /** 취소가 확인되면 바뀐 상태 글자로 초점을 옮깁니다. */
+  async function cancel(): Promise<void> {
+    if ((await operate('cancel')) && active)
+      requestAnimationFrame((): void => statusHeading.current?.focus());
   }
 
-  const status = detail
-    ? detail.job.result_summary.status === 'complete' &&
-      detail.local.status === 'running'
-      ? '저장 완료 · 후속 AI 작업 진행 중'
-      : analysisStatus(detail.job)
-    : '';
-  const tone: 'success' | 'destructive' | 'info' | 'warning' | 'neutral' =
-    !detail
-      ? 'neutral'
-      : status === '완료'
-        ? 'success'
-        : ['실패', '결과 거부됨'].includes(status)
-          ? 'destructive'
-          : status === '취소됨'
-            ? 'neutral'
-            : status === '실행 중' || status.startsWith('저장 완료')
-              ? 'info'
-              : 'warning';
   const title = detail?.job.targets[0]
     ? `${documentDisplayName(detail.job.targets[0].document)} · 문서 분석`
     : '분석 작업';
-  const finished = status === '완료';
-  const [source, setSource] = useState<{
-    detail: AnalysisDetail;
-    meta: AnalysisSource;
-  } | null>(null);
-  const original = source && source.detail === detail ? source.meta : null;
   const day = original && formatTimestamp(original.createdAt).split(' ')[0];
-  useEffect((): (() => void) | undefined => {
-    const session = scope.current;
-    if (
-      !active ||
-      !detail ||
-      !session ||
-      !finished ||
-      detail.job.job_id !== jobId
-    )
-      return;
-    let current = true;
-    void readAnalysisSource(session, detail.job.source_ref).then(
-      (meta: AnalysisSource | null): void => {
-        if (current && meta && scope.current === session)
-          setSource({ detail, meta });
-      },
-      (cause: unknown): void => {
-        if (!current || scope.current !== session) return;
-        if (cause instanceof SessionScopeError) {
-          scope.current = null;
-          setDetail(null);
-          setInspection(null);
-          setConfirmCancel(false);
-          setError(cause.message);
-        }
-      },
-    );
-    return (): void => {
-      current = false;
-    };
-  }, [active, detail, finished, jobId]);
   useRouteTitle(
     `job:${jobId}`,
-    !embedded && detail
+    detail
       ? `분석 작업 · ${detail.job.registration?.title ?? documentDisplayName(detail.job.targets[0]?.document ?? '')}`
       : null,
   );
   return (
     <div className="mx-auto box-border grid w-full max-w-page gap-4">
-      {valid && !embedded && !finished && (error || detail) ? (
+      {valid && !finished && (error || detail) ? (
         <HeaderActions>
           <Button
             variant="outline"
@@ -368,11 +164,11 @@ export function AnalysisJobWorkspace({
         </EmptyState>
       ) : (
         <>
-          {!embedded && detail ? (
+          {detail ? (
             <div className="grid gap-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="m-0 text-2xl font-semibold">{title}</h1>
-                <Badge variant={tone}>
+                <Badge variant={statusTone(status)}>
                   {finished && <Check aria-hidden="true" />}
                   {status}
                 </Badge>
@@ -428,7 +224,6 @@ export function AnalysisJobWorkspace({
                           key={target.document}
                           className="text-primary hover:underline"
                           to={`/document?path=${encodeURIComponent(target.document)}`}
-                          state={resultState}
                         >
                           {documentDisplayName(target.document)}
                         </Link>
@@ -452,7 +247,6 @@ export function AnalysisJobWorkspace({
                   <Button variant="outline" size="sm" asChild>
                     <Link
                       to={`/source?sourceId=${detail.job.source_ref.source_id}&version=${detail.job.source_ref.source_version}`}
-                      state={resultState}
                     >
                       분석 당시 원본 열기
                     </Link>
@@ -464,18 +258,14 @@ export function AnalysisJobWorkspace({
                       variant="outline"
                       size="sm"
                       type="button"
-                      disabled={
-                        busy ||
-                        !allowExecution ||
-                        detail.job.state === 'cancelled'
-                      }
+                      disabled={busy || detail.job.state === 'cancelled'}
                       onClick={(): void => {
                         void operate('prepare');
                       }}
                     >
                       실행 가능 여부 확인
                     </Button>
-                    {allowExecution && detail.local.status === 'running' && (
+                    {detail.local.status === 'running' && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -488,8 +278,7 @@ export function AnalysisJobWorkspace({
                         이 기기의 실행 중단
                       </Button>
                     )}
-                    {allowExecution &&
-                      detail.job.state !== 'cancelled' &&
+                    {detail.job.state !== 'cancelled' &&
                       detail.job.result_summary.status !== 'complete' && (
                         <Button
                           variant="outline"
@@ -526,7 +315,7 @@ export function AnalysisJobWorkspace({
                       </AlertDescription>
                     </Alert>
                   )}
-                {allowExecution && inspection && (
+                {inspection && (
                   <section
                     className={styles.resultGroup}
                     aria-label="실행 준비 결과"
@@ -554,7 +343,6 @@ export function AnalysisJobWorkspace({
                         variant="default"
                         size="sm"
                         type="button"
-
                         disabled={busy || inspection.blockers.length > 0}
                         onClick={(): void => {
                           void operate('execute');
@@ -567,7 +355,7 @@ export function AnalysisJobWorkspace({
                     )}
                   </section>
                 )}
-                {allowExecution && confirmCancel && (
+                {confirmCancel && (
                   <section
                     id={cancelConfirmationId}
                     className={styles.resultGroup}
@@ -587,7 +375,7 @@ export function AnalysisJobWorkspace({
                         type="button"
                         disabled={busy}
                         onClick={(): void => {
-                          void operate('cancel');
+                          void cancel();
                         }}
                       >
                         이 작업 취소
@@ -612,10 +400,7 @@ export function AnalysisJobWorkspace({
                   key={jobId}
                   jobId={jobId}
                   documentPath={null}
-                  watch={
-                    detail.local.status === 'running' ||
-                    detail.job.lease_status === 'active'
-                  }
+                  watch={running}
                 />
                 <section aria-label="저장 결과" className="grid gap-2">
                   <h2 className="text-sm font-semibold">저장 결과</h2>
@@ -649,7 +434,6 @@ export function AnalysisJobWorkspace({
                         {receipt.receipt && (
                           <Link
                             to={`/document?path=${encodeURIComponent(receipt.receipt.document)}`}
-                            state={resultState}
                           >
                             {documentDisplayName(receipt.receipt.document)}
                           </Link>

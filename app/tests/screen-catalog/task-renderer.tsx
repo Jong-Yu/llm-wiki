@@ -86,8 +86,9 @@ function Fixture(): JSX.Element {
   return (
     <DocumentTaskDetail
       task={task}
+      sourceName={params.get('view') === 'long' ? task.title : undefined}
       error={params.has('error') ? '서버 응답을 확인하지 못했습니다.' : null}
-      currentViewPath="/documents"
+      showSavedResult
       onAction={(): void => undefined}
     />
   );

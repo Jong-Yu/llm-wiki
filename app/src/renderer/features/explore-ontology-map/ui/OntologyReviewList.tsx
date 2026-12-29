@@ -33,10 +33,7 @@ type OntologyReviewListProps = {
   basisError: OntologyFailure | null;
   reviewDocuments: OntologyReviewDocument[];
   loadingBasis: boolean;
-  beginReview: (
-    assertion: MapAssertion,
-    action?: 'accept' | 'edit' | 'reject' | null,
-  ) => void;
+  beginReview: (assertion: MapAssertion) => void;
   model: OntologyMapModel;
 };
 

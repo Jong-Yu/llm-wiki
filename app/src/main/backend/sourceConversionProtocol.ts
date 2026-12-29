@@ -2,7 +2,9 @@ import { serverAccessSchema } from '@contracts/access.contract';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  MAX_CONVERSION_TEXT_BYTES,
   MAX_CONVERSION_UNITS,
+  MAX_CONVERSION_UNIT_CHARS,
   conversionProgressSchema,
   conversionReportSchema,
   conversionNeedsTextReview,
@@ -100,11 +102,11 @@ export const conversionStoredSchema = z.object({
         .number()
         .int()
         .min(0)
-        .max(20 * 1024 * 1024)
+        .max(MAX_CONVERSION_TEXT_BYTES)
         .optional(),
     }),
     revision: z.string().regex(/^[a-f0-9]{64}$/),
-    components: z.record(z.string(), z.string().max(4 * 1024 * 1024)),
+    components: z.record(z.string(), z.string().max(MAX_CONVERSION_UNIT_CHARS)),
     access: serverAccessSchema,
   }),
 });

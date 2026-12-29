@@ -63,42 +63,32 @@ export function AiSessions({
           (!filter.document || item.document === filter.document),
       ) ?? []);
   const activeKeys = new Set(activities.map(activityKey));
+  // 원본과 판본을 확인한 목록에서 같은 종류와 ID의 작업만 연결합니다.
+  const savedByKey = new Map(
+    model.page?.items.map((item: SessionItem): [string, SessionItem] => [
+      activityKey(item),
+      item,
+    ]),
+  );
   const finishedRows = readSnapshot.failure
     ? []
     : finished.items.filter(
         (item: FinishedActivity): boolean =>
           !activeKeys.has(activityKey(item)) &&
-          (!filter.sourceId || savedOf(item)?.kind === 'analysis') &&
+          (!filter.sourceId ||
+            savedByKey.get(activityKey(item))?.kind === 'analysis') &&
           (!filter.document || item.document === filter.document),
       );
-  const finishedKeys = new Set(finishedRows.map(activityKey));
   // 문서·원본에서 들어온 경우에만 그 대상의 저장된 작업을 함께 보여 줍니다.
   const targeted = !!(filter.document || filter.sourceId);
-  const savedItems =
-    model.page?.items.filter(
-      (item: SessionItem): boolean =>
-        !activeKeys.has(activityKey(item)) &&
-        !finishedKeys.has(activityKey(item)) &&
-        !notStarted(item),
-    ) ?? [];
-  const targetItems = targeted ? savedItems : [];
-  const hasMore =
-    targeted &&
-    !!(
-      model.page?.cursors.analysis ||
-      model.page?.cursors.question ||
-      model.page?.cursors.comparison
-    );
-  /** 원본과 판본을 확인한 목록에서 같은 종류와 ID의 작업만 연결합니다. */
-  function savedOf(item: {
-    kind: string;
-    id: string;
-  }): SessionItem | undefined {
-    return model.page?.items.find(
-      (candidate: SessionItem): boolean =>
-        candidate.kind === item.kind && candidate.id === item.id,
-    );
-  }
+  const shownKeys = new Set([...activeKeys, ...finishedRows.map(activityKey)]);
+  const targetItems = targeted
+    ? (model.page?.items.filter(
+        (item: SessionItem): boolean =>
+          !shownKeys.has(activityKey(item)) && !notStarted(item),
+      ) ?? [])
+    : [];
+  const hasMore = targeted && model.hasMore;
   const back = filter.document
     ? `/document?path=${encodeURIComponent(filter.document)}`
     : filter.sourceId
@@ -158,9 +148,9 @@ export function AiSessions({
           <WorkspaceSection title="돌고 있는 작업">
             <ul className={styles.list}>
               {activities.map((item: AiActivity): JSX.Element => {
-                const saved = savedOf(item);
-                const href = activityLocation(item) ?? saved?.href;
                 const key = activityKey(item);
+                const saved = savedByKey.get(key);
+                const href = activityLocation(item) ?? saved?.href;
                 const title =
                   saved?.title ??
                   (item.document
@@ -212,15 +202,9 @@ export function AiSessions({
           <WorkspaceSection title="최근 끝난 작업">
             <ul className={styles.list}>
               {finishedRows.map((item: FinishedActivity): JSX.Element => {
-                const saved = savedOf(item);
-                const href =
-                  saved?.href ??
-                  activityLocation({
-                    ...item,
-                    connectionId: '',
-                    status: 'running',
-                    startedAt: item.endedAt,
-                  });
+                const key = activityKey(item);
+                const saved = savedByKey.get(key);
+                const href = saved?.href ?? activityLocation(item);
                 const title =
                   saved?.title ??
                   item.title ??
@@ -229,7 +213,7 @@ export function AiSessions({
                     : kindLabel(item.kind));
                 return (
                   <SessionRow
-                    key={activityKey(item)}
+                    key={key}
                     kind={item.kind}
                     title={title}
                     status={saved?.status ?? item.result ?? '끝남'}
@@ -257,10 +241,7 @@ export function AiSessions({
                 <SessionRow
                   key={activityKey(item)}
                   kind={item.kind}
-                  title={documentDisplayName(
-                    item.title,
-                    item.kind === 'question' ? item.title : undefined,
-                  )}
+                  title={documentDisplayName(item.title)}
                   target={documentDisplayName(item.target)}
                   status={item.status}
                   href={item.href}

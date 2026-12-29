@@ -1,14 +1,15 @@
 import { serverAccessSchema } from '@contracts/access.contract';
 import { ExecutionStarts } from './ExecutionStarts';
 import { researchPublicWeb } from './webResearch';
+import type { WebResearchRuntime } from './webResearch';
 import type { AiActivity } from '@contracts/aiSessions.contract';
 import { aiArguments, personalAi } from './personalAi';
-import type { PersonalAi } from './personalAi';
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { cliScopeArguments } from './cliScope';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import { apiFailure, readScopedApiJson, matchesExpectedScope } from './readApi';
 import type { ApiFailure, ReadApiResult } from './readApi';
@@ -20,7 +21,6 @@ import {
 import type { ProcessRecovery } from './processRecovery';
 import type { RecoveryEntry } from '@contracts/recovery.contract';
 import {
-  assertPersonalRuntime,
   createLocalExecution,
   createPrivateExecution,
   spawnPersonalProcess,
@@ -98,17 +98,12 @@ type QuestionConnection = Pick<
 
 type Running = {
   child: ChildProcess;
-  key: string;
   closed: Promise<void>;
   stopping: boolean;
   activity: AiActivity;
   context: AnalysisContext;
 };
-export type QuestionRuntime = {
-  projectRoot: string;
-  python: string;
-  ai: PersonalAi;
-  privateRoot: string;
+export type QuestionRuntime = WebResearchRuntime & {
   /** AI 세션 기록과 이어가기 포인터를 두는 안정된 개인 폴더입니다. */
   sessionRoot: string;
 };
@@ -161,7 +156,6 @@ export class QuestionRunService {
     this.#recovery = recovery;
     this.#runtime = runtime;
     connection.onScopeChanged((): void => {
-      for (const request of this.#requests) request.abort();
       void this.stop();
       this.#local.clear();
     });
@@ -556,7 +550,6 @@ export class QuestionRunService {
           '이미 실행 중이거나 답변 저장을 확인해야 하는 질문입니다. 서버 상태를 조회해 주세요.',
         );
       const runtime = await this.#runtime();
-      await assertPersonalRuntime(runtime);
       await this.#spawn(
         context,
         request,
@@ -648,7 +641,6 @@ export class QuestionRunService {
       const context = await this.#context(request);
       if ('ok' in context || abort.signal.aborted) return none;
       const runtime = await this.#runtime();
-      await assertPersonalRuntime(runtime);
       await access(join(runtime.projectRoot, 'tools/search_terms_cli.py'));
       execution = await createLocalExecution(runtime, runtime.privateRoot);
       const questionFile = join(execution.workDirectory, 'question.txt');
@@ -804,12 +796,7 @@ export class QuestionRunService {
         '-B',
         '-m',
         'tools.question_cli',
-        '--server',
-        context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-        '--tenant',
-        context.selection.tenant,
-        '--profile',
-        context.selection.profile,
+        ...cliScopeArguments(context),
         '--question-run-id',
         request.questionRunId,
         '--token-file',
@@ -837,7 +824,6 @@ export class QuestionRunService {
     const running: Running = {
       context,
       child,
-      key,
       closed: Promise.resolve(),
       stopping: false,
       activity: {

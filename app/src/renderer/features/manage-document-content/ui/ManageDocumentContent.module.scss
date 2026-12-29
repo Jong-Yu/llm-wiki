@@ -35,14 +35,6 @@
     outline-offset: 2px;
   }
 }
-.badge {
-  display: inline-flex;
-  padding: 2px 8px;
-  border-radius: var(--wiki-component-control-radius);
-  font-size: var(--wiki-font-size-12);
-  color: var(--wiki-color-status-warning);
-  background: var(--wiki-color-status-warning-surface);
-}
 .actions,
 .footer {
   display: flex;
@@ -172,9 +164,6 @@
   margin: 0;
   padding: 0;
   border: 0;
-  &[hidden] {
-    display: none;
-  }
   > :last-child {
     grid-column: 1 / -1;
   }
@@ -205,9 +194,6 @@
 .footer {
   margin-top: var(--wiki-space-12);
   justify-content: flex-end;
-  .hint {
-    margin-right: auto !important;
-  }
 }
 .comparisonSections {
   display: grid;

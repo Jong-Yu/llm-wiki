@@ -219,9 +219,9 @@ class PageCorrectionTests(unittest.TestCase):
         original = self.conversion(); saved = self.correct()['workflow']; ref = saved['pages'][0]['correction_ref']
         plans = PlanStore(self.store, self.actor)
         report = dict(manifest=original['manifest'], components=original['components'])
-        arguments = dict(workflow_id=self.workflow_id, source_ref=self.source, conversion_ref=self.reference, page=1, report=report)
+        arguments = dict(workflow_id=self.workflow_id, source_ref=self.source, conversion_ref=self.reference, selected_target=dict(page=1), report=report)
         with self.assertRaises(InputCorruptError):
-            corrections.load(plans, ref, **dict(arguments, page=2))
+            corrections.load(plans, ref, **dict(arguments, selected_target=dict(page=2)))
         with self.assertRaises(InputCorruptError):
             corrections.load(PlanStore(self.store, dict(self.actor, profile_id='other')), ref, **arguments)
         with self.assertRaises(InputCorruptError):

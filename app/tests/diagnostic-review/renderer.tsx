@@ -46,12 +46,10 @@ type Checks = {
   failNextRead: boolean;
   rejectExecution: boolean;
   failValidation: boolean;
-  edits: number;
   calls: string[];
   lastDecision: DecisionFields | null;
   sentenceRuns: ProposalExecutionStart[];
   switch: (mode: FixtureMode) => string;
-  lock: (value: boolean) => void;
   model: (mode: FixtureMode) => DiagnosticFindingsResult | null;
   lineChecks: () => Record<string, boolean>;
   showForms: () => void;
@@ -67,13 +65,11 @@ const checks: Checks = {
   failNextRead: false,
   rejectExecution: false,
   failValidation: false,
-  edits: 0,
   calls: [],
   batchSizes: [],
   lastDecision: null,
   sentenceRuns: [],
   switch: (): string => '',
-  lock: (): void => {},
   model: (): null => null,
   lineChecks: (): Record<string, boolean> => ({}),
   showForms: (): void => {},
@@ -81,12 +77,10 @@ const checks: Checks = {
 };
 Reflect.set(window, '__diagnosticChecks', checks);
 let select: (mode: FixtureMode) => void = (): void => {};
-let lock: (value: boolean) => void = (): void => {};
 checks.switch = (mode: FixtureMode): string => {
   flushSync((): void => select(mode));
   return document.body.innerText;
 };
-checks.lock = (value: boolean): void => flushSync((): void => lock(value));
 Reflect.set(
   window,
   'wiki',
@@ -107,7 +101,6 @@ Reflect.set(
 type FixtureProps = { records: Map<FixtureMode, ProposalRecord> };
 function Fixture({ records }: FixtureProps): JSX.Element {
   const [mode, setMode] = useState<FixtureMode>('v2');
-  const [locked, setLocked] = useState(false);
   const [showForms, setShowForms] = useState(false);
   const [workspace, setWorkspace] = useState<boolean | null>(null);
   const [baseline] = useState((): ProposalRecord | undefined =>
@@ -489,7 +482,6 @@ function Fixture({ records }: FixtureProps): JSX.Element {
       setWorkspace(loaded);
     };
     select = setMode;
-    lock = setLocked;
   }, [records, baseline]);
   const record = records.get(mode);
   if (!record) throw new Error('Fixture not found');
@@ -553,10 +545,6 @@ function Fixture({ records }: FixtureProps): JSX.Element {
               state_revision: record.state_revision,
               automatic: 'pass',
             }}
-            onEditCandidate={(): void => {
-              checks.edits += 1;
-            }}
-            editingDisabled={locked}
           />
         )}
       </main>

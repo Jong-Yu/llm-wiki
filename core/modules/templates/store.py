@@ -12,8 +12,8 @@ from core.common.json_codec import canonical_json_hash
 from core.common.storage_layout import personal_root
 from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError
+from . import MAX_FILE_BYTES
 
-MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_VERSIONS = 100
 # 갤러리 첫 장 그림(PC 앱이 만들어 올린 PNG)과 분류·예시 질문의 한도.
 MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
@@ -357,9 +357,8 @@ class TemplateStore:
                 primary.cleanup_failures = [{"path": temporary.relative_to(self.store.data_dir).as_posix(), "error_type": type(error).__name__, "errno": error.errno}]
 
     def save(self, *, request_id, name, instructions, filename=None, content=None, template_id=None,
-             expected_revision=None, before_commit=None, category=None, example_questions=None, thumbnail=None,
-             include_content=False):
-        """등록/수정 요청은 동일 입력일 때만 재생하며 CAS 실패 시 기존 판본을 보존한다.
+             expected_revision=None, before_commit=None, category=None, example_questions=None, thumbnail=None):
+        """등록/수정 요청은 동일 입력일 때만 재생하며 CAS 실패 시 기존 판본을 보존한다. 영수증과 확인한 파일을 돌려준다.
 
         category·example_questions가 None이면 수정 때 이전 값을 그대로 둔다. 첫 장 그림은 새로 주면 바꾸고,
         양식 파일만 바꾸고 그림을 주지 않으면 옛 그림이 맞지 않으므로 뺀다.
@@ -394,18 +393,17 @@ class TemplateStore:
                    "sha256": sha256(content).hexdigest() if content is not None else None,
                    "category": category, "example_questions": example_questions,
                    "thumbnail_sha256": sha256(thumbnail).hexdigest() if thumbnail is not None else None}
-        return self._commit(template_id, request_id, payload, content, before_commit, creating, thumbnail,
-                            include_content=include_content)
+        return self._commit(template_id, request_id, payload, content, before_commit, creating, thumbnail)
 
-    def archive(self, template_id, *, request_id, expected_revision, before_commit=None, include_content=False):
+    def archive(self, template_id, *, request_id, expected_revision, before_commit=None):
         """목록에서 제외할 새 판본만 만들고 원본·지침·이전 참조는 삭제하지 않는다."""
         _identifier(template_id)
         _identifier(request_id)
         _revision(expected_revision)
         payload = {"operation": "archive", "expected_revision": expected_revision}
-        return self._commit(template_id, request_id, payload, None, before_commit, False, include_content=include_content)
+        return self._commit(template_id, request_id, payload, None, before_commit, False)
 
-    def _commit(self, template_id, request_id, payload, content, before_commit, creating, thumbnail=None, *, include_content):
+    def _commit(self, template_id, request_id, payload, content, before_commit, creating, thumbnail=None):
         """불변 파일과 메타를 완성한 뒤 단일 catalog 교체로 판본·영수증을 함께 공개한다."""
         key = canonical_json_hash([self.scope.user_id, request_id])
         digest = canonical_json_hash(payload)
@@ -419,8 +417,7 @@ class TemplateStore:
                     if receipt["input_sha256"] != digest:
                         raise TemplateError("request_conflict", "같은 요청 번호의 내용이 달라졌습니다. 저장 결과를 먼저 확인해 주세요.", 409, "reconcile")
                     metadata = self._metadata(template_id, receipt["revision"])
-                    result = {"template": metadata, "replayed": True}
-                    return (result, self._bytes(metadata)) if include_content else result
+                    return {"template": metadata, "replayed": True}, self._bytes(metadata)
                 if creating:
                     raise TemplateError("request_conflict", "등록 요청 번호가 이미 사용되었습니다.", 409, "reconcile")
                 previous = self._metadata(template_id, catalog["current_revision"])
@@ -443,7 +440,7 @@ class TemplateStore:
             now = datetime.now(timezone.utc).isoformat()
             archived = payload["operation"] == "archive"
             if thumbnail is not None:
-                thumbnail_ref = {"sha256": sha256(thumbnail).hexdigest(), "size_bytes": len(thumbnail)}
+                thumbnail_ref = {"sha256": payload["thumbnail_sha256"], "size_bytes": len(thumbnail)}
             elif previous is not None and not (file_changed and payload["operation"] == "update"):
                 thumbnail_ref = previous["thumbnail"]
             else:
@@ -452,7 +449,7 @@ class TemplateStore:
             metadata = {"id": template_id, "name": previous["name"] if archived else payload["name"],
                         "instructions": previous["instructions"] if archived else payload["instructions"],
                         "filename": payload.get("filename") or previous["filename"],
-                        "sha256": sha256(content).hexdigest(), "size_bytes": len(content),
+                        "sha256": payload["sha256"] if file_changed else previous["sha256"], "size_bytes": len(content),
                         "created_at": previous["created_at"] if previous else now, "updated_at": now,
                         "archived": archived,
                         "category": keep["category"] if payload.get("category") is None else payload["category"],
@@ -478,14 +475,12 @@ class TemplateStore:
             if files.checked(self.store, version_path).exists():
                 raise _corrupt()
             files.write_json(self.store, version_path, metadata)
-            if include_content:
-                # 읽기와 같은 검증을 공개 전에 마친다. 이전 판본을 이어 쓴 원본은 이미 확인했다.
-                metadata = self._metadata(template_id, revision)
-                if file_changed:
-                    content = self._bytes(metadata)
+            # 읽기와 같은 검증을 공개 전에 마친다. 이전 판본을 이어 쓴 원본은 이미 확인했다.
+            metadata = self._metadata(template_id, revision)
+            if file_changed:
+                content = self._bytes(metadata)
             if before_commit is not None:
                 before_commit()
             files.write_json(self.store, path, updated)
             # 검사할 원본은 응답용 영수증과 분리해 전달한다. 공개 뒤 잠금을 다시 얻지 않는다.
-            result = {"template": metadata, "replayed": False}
-            return (result, content) if include_content else result
+            return {"template": metadata, "replayed": False}, content

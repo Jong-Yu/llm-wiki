@@ -85,20 +85,16 @@ def result(ctx):
                 return size
             result["output_bytes"] = size
 
-    while output_size() > contracts.MAX_IMPACT_OUTPUT_BYTES and (result["candidates"] or result["explicit_links"] or result["documents"]):
+    while output_size() > contracts.MAX_IMPACT_OUTPUT_BYTES and (result["candidates"] or result["explicit_links"]):
         result["truncated"] = True
         result["complete"] = False
         if not any(item["code"] == "output_budget" for item in result["skipped"]):
             result["skipped"].append({"document": ctx.document, "component": "output", "code": "output_budget"})
-        if result["candidates"]:
-            result["candidates"].pop()
-        elif result["explicit_links"]:
-            result["explicit_links"].pop()
-        else:
-            result["documents"].pop()
+        # 문서 행은 링크나 후보에 딸려 있으므로 따로 뺄 일이 없다.
+        (result["candidates"] or result["explicit_links"]).pop()
         present = {link["target_document"] if link["direction"] == "outgoing" else link["source_document"] for link in result["explicit_links"]}
         present.update(item["target_entity"]["document"] for item in result["candidates"])
         result["documents"] = [item for item in result["documents"] if item["document"] in present]
-    if output_size() > contracts.MAX_IMPACT_OUTPUT_BYTES:
+    if result["output_bytes"] > contracts.MAX_IMPACT_OUTPUT_BYTES:
         raise ValueError("Impact response metadata exceeds its output budget")
     return result

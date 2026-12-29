@@ -20,7 +20,7 @@ export type SourceAnalysis = {
   kind: Exclude<SourceAnalysisKind, 'none'>;
   jobId: string;
   label?: string;
-  progressPath?: string;
+  progressPath: string;
   pageCount?: number;
 };
 export type SourceAnalysisIndex = {
@@ -60,27 +60,25 @@ export function sourceAnalysisKind(job: AnalysisJob): SourceAnalysis['kind'] {
   return 'attention';
 }
 
+const stageLabels = {
+  extract_ontology: { running: '관계 추출 중', stopped: '관계 추출 중단' },
+  read_source: { running: '내용 확인 중', stopped: '내용 확인 필요' },
+  prepare_wiki: { running: 'Wiki 생성 중', stopped: 'Wiki 중단' },
+} as const;
+
 /** 서버가 알린 현재 단계와 저장 상태만 목록의 한 상태로 표시합니다. */
 function jobLabel(job: AnalysisJob): string {
   const kind = sourceAnalysisKind(job);
   if (kind === 'complete') return '등록 완료';
   if (job.result_summary.status === 'pending_reconcile')
     return '저장 확인 필요';
-  const stage = job.active_input_ref?.stage;
-  const name =
-    stage === 'extract_ontology'
-      ? '관계 추출'
-      : stage === 'read_source'
-        ? '내용'
-        : 'Wiki';
-  if (kind === 'running')
-    return name === '관계 추출'
-      ? '관계 추출 중'
-      : name === '내용'
-        ? '내용 확인 중'
-        : 'Wiki 생성 중';
   if (kind === 'pending') return 'Wiki 생성 대기';
-  return `${name} ${name === '내용' ? '확인 필요' : '중단'}`;
+  const stage = job.active_input_ref?.stage;
+  const labels =
+    stage === 'extract_ontology' || stage === 'read_source'
+      ? stageLabels[stage]
+      : stageLabels.prepare_wiki;
+  return kind === 'running' ? labels.running : labels.stopped;
 }
 
 /** 등록 작업 한 건의 현재 단계를 목록에 보일 상태와 이름으로 바꿉니다. */
@@ -110,12 +108,60 @@ function taskAnalysis(
   return { kind: 'pending', label: 'Wiki 생성 대기' };
 }
 
+type BestAnalyses = Map<string, { entry: SourceAnalysis; createdAt: string }>;
+
+/** 이 기기의 등록 작업 한 건을 대표 작업과 대조합니다. 같은 서버 작업이면 서버 상태를 그대로 둡니다. */
+function mergeDocumentTask(best: BestAnalyses, task: DocumentTask): void {
+  const key = sourceAnalysisKey(
+    task.source.sourceId,
+    task.source.sourceVersion,
+  );
+  const current = best.get(key);
+  const sameJob = current?.entry.jobId === task.registration.jobId;
+  if (current && !sameJob && current.createdAt > task.createdAt) return;
+  const { kind, label } =
+    current && sameJob ? current.entry : taskAnalysis(task);
+  const progress = task.conversions.at(-1)?.progress;
+  best.set(key, {
+    createdAt: task.createdAt,
+    entry: {
+      kind,
+      label,
+      jobId: task.registration.jobId ?? '',
+      progressPath: documentTaskPath(task.taskId),
+      pageCount:
+        task.item.format === 'pdf' && progress?.stage === 'convert'
+          ? (progress.total ?? undefined)
+          : undefined,
+    },
+  });
+}
+
+/** 기기 작업까지 반영했는지 알립니다. 읽지 못하면 목록이 불완전합니다. */
+async function mergeDocumentTasks(
+  best: BestAnalyses,
+  connectionId: string,
+  scope: LibraryScope,
+): Promise<boolean> {
+  try {
+    const records = await documentTasksGateway.list({
+      connectionId,
+      expectedScope: pickScope(scope),
+    });
+    if (!records.ok) return false;
+    for (const task of records.data.items) mergeDocumentTask(best, task);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 작업 목록을 모두 읽어 원본 판본별 대표 작업을 정합니다. 조회는 새 실행을 만들지 않습니다. */
 export async function readSourceAnalysisIndex(
   connectionId: string,
   scope?: LibraryScope,
 ): Promise<SourceAnalysisIndex> {
-  const best = new Map<string, { entry: SourceAnalysis; createdAt: string }>();
+  const best: BestAnalyses = new Map();
   let cursor: string | null = null;
   let complete = true;
   for (let page = 0; page < maxPages; page += 1) {
@@ -147,50 +193,12 @@ export async function readSourceAnalysisIndex(
     if (cursor === null) break;
     if (page === maxPages - 1) complete = false;
   }
-  if (scope && hasDocumentTaskBridge()) {
-    try {
-      const records = await documentTasksGateway.list({
-        connectionId,
-        expectedScope: pickScope(scope),
-      });
-      if (!records.ok) complete = false;
-      else
-        for (const task of records.data.items) {
-          const key = sourceAnalysisKey(
-            task.source.sourceId,
-            task.source.sourceVersion,
-          );
-          const current = best.get(key);
-          if (
-            current &&
-            current.entry.jobId !== task.registration.jobId &&
-            current.createdAt > task.createdAt
-          )
-            continue;
-          const conversion = task.conversions.at(-1);
-          const { kind, label } =
-            current?.entry.jobId === task.registration.jobId
-              ? current.entry
-              : taskAnalysis(task);
-          best.set(key, {
-            createdAt: task.createdAt,
-            entry: {
-              kind,
-              label,
-              jobId: task.registration.jobId ?? '',
-              progressPath: documentTaskPath(task.taskId),
-              pageCount:
-                task.item.format === 'pdf' &&
-                conversion?.progress?.stage === 'convert'
-                  ? (conversion.progress.total ?? undefined)
-                  : undefined,
-            },
-          });
-        }
-    } catch {
-      complete = false;
-    }
-  }
+  if (
+    scope &&
+    hasDocumentTaskBridge() &&
+    !(await mergeDocumentTasks(best, connectionId, scope))
+  )
+    complete = false;
   return {
     bySource: new Map(
       [...best].map(

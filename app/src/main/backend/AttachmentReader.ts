@@ -10,13 +10,10 @@ import type {
   AttachmentPickResult,
 } from '@contracts/attachments.contract';
 import { defaultRuntime } from './QuestionRunService';
-import type { QuestionRuntime } from './QuestionRunService';
-import {
-  assertPersonalRuntime,
-  createLocalExecution,
-  runPersonalCommand,
-} from './personalProcess';
-import type { LocalExecution } from './personalProcess';
+import { createLocalExecution, runPersonalCommand } from './personalProcess';
+import type { LocalExecution, PersonalRuntime } from './personalProcess';
+
+type AttachmentRuntime = PersonalRuntime & { privateRoot: string };
 
 const EXTENSIONS = [
   'docx',
@@ -79,12 +76,12 @@ function failure(code: string): AttachmentPickResult {
 
 /** 선택하거나 끌어다 놓은 파일 하나를 개인 PC에서 글자로 읽어 돌려줍니다. */
 export class AttachmentReader {
-  readonly #runtime: () => Promise<QuestionRuntime>;
+  readonly #runtime: () => Promise<AttachmentRuntime>;
   readonly #choose: (parent: BrowserWindow) => Promise<string | null>;
   #reading = false;
 
   constructor(
-    runtime: () => Promise<QuestionRuntime> = defaultRuntime,
+    runtime: () => Promise<AttachmentRuntime> = defaultRuntime,
     choose: (parent: BrowserWindow) => Promise<string | null> = chooseFile,
   ) {
     this.#runtime = runtime;
@@ -129,7 +126,6 @@ export class AttachmentReader {
       if (!info.isFile()) return failure('file_unreadable');
       if (info.size > MAX_FILE_BYTES) return failure('file_too_large');
       const runtime = await this.#runtime();
-      await assertPersonalRuntime(runtime);
       execution = await createLocalExecution(runtime, runtime.privateRoot);
       // 원본은 읽기만 하고 앱 전용 작업 폴더의 사본을 변환합니다.
       const copy = join(execution.workDirectory, `attachment.${extension}`);

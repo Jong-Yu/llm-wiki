@@ -15,7 +15,7 @@ import re
 from core.modules.documents.metadata import DocumentMetadataError
 from core.modules.documents.store import DocumentSnapshot
 from . import constants
-from .errors import OntologyValidationError, _ContextBudgetError, _connection_error
+from .errors import OntologyValidationError, _connection_error, _scan_error
 from .snapshots import _query_snapshot
 from .values import _text
 
@@ -115,7 +115,7 @@ def selected_context(ontology, documents: list[str], *, domain=None, viewpoint=N
                 skip(document, "invalid_document_metadata", "source")
                 continue
             except (OSError, ValueError, TypeError) as error:
-                code = "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
+                code = _scan_error(error)
                 skip(document, code, "source")
                 continue
             raw = None
@@ -123,7 +123,7 @@ def selected_context(ontology, documents: list[str], *, domain=None, viewpoint=N
             try:
                 raw = ontology._context_bytes(ontology._path(document), remaining, document, "ontology")
             except (OSError, ValueError, TypeError) as error:
-                graph_error = "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
+                graph_error = _scan_error(error)
                 skip(document, graph_error, "ontology")
             captured.append((document, source, fields, raw, graph_error))
 

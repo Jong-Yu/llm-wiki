@@ -88,7 +88,6 @@ export type DiagnosticFindingsResult =
       ok: true;
       report: DiagnosticFindingReport;
       findings: DiagnosticFindingView[];
-      sourceRevision: string;
     };
 
 /** 서버의 splitlines와 같은 줄 경계를 유지하며 CRLF·빈 줄을 바꾸지 않습니다. */
@@ -209,5 +208,5 @@ export function readDiagnosticFindings(
     }
     findings.push({ finding, sourceText, target });
   }
-  return { ok: true, report, findings, sourceRevision: source.revision };
+  return { ok: true, report, findings };
 }

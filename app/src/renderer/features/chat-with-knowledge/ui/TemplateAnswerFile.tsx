@@ -29,13 +29,17 @@ import {
   supportsMarkdownExport,
 } from '@renderer/platform/fileExports';
 import { ChatAnswer } from './ChatAnswer';
-import { splitTemplateResult } from '../model/templateSnapshot';
-import type { TemplateSnapshot } from '../model/templateSnapshot';
+import type {
+  TemplateResult,
+  TemplateSnapshot,
+} from '../model/templateSnapshot';
 import styles from './KnowledgeChat.module.scss';
 
 type TemplateAnswerFileProps = {
   session: TemplateSession;
   snapshot: TemplateSnapshot;
+  /** content에서 읽은 표시용 내용입니다. 파일은 항상 content 원문으로 만듭니다. */
+  plan: TemplateResult;
   content: string;
   /** 이 답변의 대화 이름입니다. 템플릿의 ‘최근 쓴 대화’로 남습니다(D-186). */
   conversation?: string;
@@ -45,6 +49,7 @@ type TemplateAnswerFileProps = {
 export function TemplateAnswerFile({
   session,
   snapshot,
+  plan,
   content,
   conversation,
 }: TemplateAnswerFileProps): JSX.Element {
@@ -62,10 +67,6 @@ export function TemplateAnswerFile({
   const [downloading, setDownloading] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const previewId = useId();
-  const plan = useMemo(
-    (): ReturnType<typeof splitTemplateResult> => splitTemplateResult(content),
-    [content],
-  );
   // 양식 값만 받은 답변도 파일을 열기 전에 어떤 내용을 담았는지 보여 줍니다.
   const first = plan.preview.split(/\n\s*\n/u, 1)[0]?.trim() ?? '';
   const teaser = first.length > 300 ? first.slice(0, 300) + '…' : first;

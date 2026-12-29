@@ -9,12 +9,14 @@ import { z } from 'zod';
 import type { ConnectionResult } from '@contracts/connection.contract';
 import type {
   DocumentListItem,
+  SourcePreviewRequest,
   SourcePreviewResult,
 } from '@contracts/documents.contract';
 import {
   isDocumentPath,
-  parseLinkedDocuments,
+  graphStatusSchema,
   sourceFormatSchema,
+  toSourceItem,
 } from '@contracts/documents.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { documentsGateway } from '@renderer/platform/documents';
@@ -24,9 +26,9 @@ import { workspaceGateway } from '@renderer/platform/workspace';
 import type {
   LibraryOutcome,
   LibraryRequest,
-  LibraryResult,
   LibraryRow,
   LibraryScope,
+  LibrarySourceItem,
 } from '../model/documentLibrary.types';
 
 const searchSchema = z.object({
@@ -34,7 +36,7 @@ const searchSchema = z.object({
     z.object({
       document: z.string().min(1).max(4096).refine(isDocumentPath),
       revision: z.string().regex(/^[a-f0-9]{64}$/),
-      graph_status: z.enum(['ready', 'stale', 'missing', 'unknown']),
+      graph_status: graphStatusSchema,
     }),
   ),
   truncated: z.boolean(),
@@ -60,9 +62,6 @@ const searchSchema = z.object({
     .optional(),
 });
 type SearchMatch = z.infer<typeof searchSchema>['matches'][number];
-type SourceMatch = NonNullable<
-  z.infer<typeof searchSchema>['sources']
->['matches'][number];
 
 /** main이 허용한 사용자·공간·관점을 읽어 응답 대조 기준으로 보존합니다. */
 export function selectedScope(result: ConnectionResult): LibraryScope | null {
@@ -115,10 +114,113 @@ function toRow(item: DocumentListItem): LibraryRow {
           ) ?? 'ready');
     return { item, extraction };
   }
-  const extraction = item.graphStatus ?? 'unknown';
+  return { item, extraction: item.graphStatus ?? 'unknown' };
+}
+
+/** 조회 범위가 달라진 결과는 화면에 보이지 않고 다시 읽도록 안내합니다. */
+function scopeChanged(reason: string, guide: string): LibraryOutcome {
   return {
-    item,
-    extraction,
+    status: 'error',
+    message: `${reason} ${guide}`,
+    failure: { code: 'scope_changed', message: reason },
+  };
+}
+
+/** 본문 검색 결과와 아직 위키로 바뀌지 않은 원본의 제목 검색 결과를 함께 읽습니다. */
+async function searchLibrary(
+  scope: LibraryScope,
+  query: string,
+): Promise<LibraryOutcome> {
+  const response = await workspaceGateway.execute({
+    connectionId: scope.connectionId,
+    expectedScope: pickScope(scope),
+    operation: 'search',
+    input: { query, limit: 50, group_sources: true, include_status: true },
+  });
+  if (!response.ok)
+    return {
+      status: 'error',
+      message: response.error.message,
+      failure: response.error,
+    };
+  if (
+    response.data.operation !== 'search' ||
+    !sameScope(scope, {
+      ...response.data.access,
+      connectionId: response.data.connectionId,
+    })
+  )
+    return scopeChanged(
+      '검색 결과의 조회 범위가 변경되었습니다.',
+      '다시 불러와 주세요.',
+    );
+  const data = searchSchema.parse(response.data.data);
+  const documents = data.matches.map(
+    (match: SearchMatch): DocumentListItem => ({
+      kind: 'wiki',
+      document: match.document,
+      revision: match.revision,
+      sourceStatus: 'unknown',
+      graphStatus: match.graph_status,
+    }),
+  );
+  const sources = (data.sources?.matches ?? []).map(toSourceItem);
+  return {
+    status: 'ready',
+    result: {
+      scope,
+      rows: [...documents, ...sources].map(toRow),
+      nextCursor: null,
+      incomplete:
+        data.truncated ||
+        data.skipped.length > 0 ||
+        data.sources?.truncated === true,
+      skipped: data.skipped,
+    },
+  };
+}
+
+/** 원본별로 묶은 문서 목록 한 쪽을 상태와 함께 읽습니다. */
+async function listLibrary(
+  scope: LibraryScope,
+  cursor: string | null,
+): Promise<LibraryOutcome> {
+  const response = await documentsGateway.list({
+    connectionId: scope.connectionId,
+    cursor,
+    limit: 20,
+    groupSources: true,
+    includeStatus: true,
+  });
+  if (!response.ok)
+    return {
+      status: 'error',
+      message: response.error.message,
+      failure: response.error,
+    };
+  const data = response.data;
+  if (
+    data.scope.tenant !== scope.tenant ||
+    !sameScope(scope, { ...data.access, connectionId: data.connectionId })
+  )
+    return scopeChanged(
+      '목록의 조회 범위가 변경되었습니다.',
+      '다시 불러와 주세요.',
+    );
+  if (data.requiresRefresh)
+    return {
+      status: 'error',
+      message: '문서 목록이 변경되었습니다. 처음부터 다시 불러와 주세요.',
+    };
+  return {
+    status: 'ready',
+    result: {
+      scope,
+      rows: data.items.map(toRow),
+      nextCursor: data.nextCursor,
+      incomplete: data.truncated || data.skipped.length > 0,
+      skipped: data.skipped,
+    },
   };
 }
 
@@ -137,133 +239,14 @@ export async function queryDocumentLibrary(
     const scope = selectedScope(connection);
     if (!scope) return { status: 'unselected' };
     if (request.expectedScope && !sameScope(request.expectedScope, scope))
-      return {
-        status: 'error',
-        message:
-          '연결이나 작업 공간이 변경되었습니다. 처음부터 다시 불러와 주세요.',
-        failure: {
-          code: 'scope_changed',
-          message: '연결이나 작업 공간이 변경되었습니다.',
-        },
-      };
-    let loaded: LibraryResult;
-    if (request.query) {
-      const response = await workspaceGateway.execute({
-        connectionId: scope.connectionId,
-        expectedScope: pickScope(scope),
-        operation: 'search',
-        input: {
-          query: request.query,
-          limit: 50,
-          group_sources: true,
-          include_status: true,
-        },
-      });
-      if (!response.ok)
-        return {
-          status: 'error',
-          message: response.error.message,
-          failure: response.error,
-        };
-      if (
-        response.data.operation !== 'search' ||
-        !sameScope(scope, {
-          ...response.data.access,
-          connectionId: response.data.connectionId,
-        })
-      )
-        return {
-          status: 'error',
-          message:
-            '검색 결과의 조회 범위가 변경되었습니다. 다시 불러와 주세요.',
-          failure: {
-            code: 'scope_changed',
-            message: '검색 결과의 조회 범위가 변경되었습니다.',
-          },
-        };
-      const data = searchSchema.parse(response.data.data);
-      const items = data.matches.map(
-        (match: SearchMatch): DocumentListItem => ({
-          kind: 'wiki',
-          document: match.document,
-          revision: match.revision,
-          sourceStatus: 'unknown',
-          graphStatus: match.graph_status,
-        }),
+      return scopeChanged(
+        '연결이나 작업 공간이 변경되었습니다.',
+        '처음부터 다시 불러와 주세요.',
       );
-      const sourceMatches = data.sources?.matches ?? [];
-      const sourceItems = sourceMatches.map(
-        (match: SourceMatch): DocumentListItem => ({
-          kind: 'source',
-          sourceId: match.source_id,
-          title: match.title,
-          sourceVersion: match.source_version,
-          sourceSha256: match.source_sha256,
-          sizeBytes: match.size_bytes,
-          format: match.format,
-          registrationRevision: match.registration_revision,
-          linkedDocumentCount: match.documents.length,
-          linkedDocuments: parseLinkedDocuments(match.documents),
-          analysisStatus: 'not_started',
-        }),
-      );
-      loaded = {
-        scope,
-        rows: [
-          ...items.map((item: DocumentListItem): LibraryRow => toRow(item)),
-          ...sourceItems.map((item: DocumentListItem): LibraryRow =>
-            toRow(item),
-          ),
-        ],
-        nextCursor: null,
-        incomplete:
-          data.truncated ||
-          data.skipped.length > 0 ||
-          data.sources?.truncated === true,
-        skipped: data.skipped,
-      };
-    } else {
-      const response = await documentsGateway.list({
-        connectionId: scope.connectionId,
-        cursor: request.cursor,
-        limit: 20,
-        groupSources: true,
-        includeStatus: true,
-      });
-      if (!response.ok)
-        return {
-          status: 'error',
-          message: response.error.message,
-          failure: response.error,
-        };
-      const data = response.data;
-      if (
-        data.scope.tenant !== scope.tenant ||
-        !sameScope(scope, { ...data.access, connectionId: data.connectionId })
-      )
-        return {
-          status: 'error',
-          message: '목록의 조회 범위가 변경되었습니다. 다시 불러와 주세요.',
-          failure: {
-            code: 'scope_changed',
-            message: '목록의 조회 범위가 변경되었습니다.',
-          },
-        };
-      if (data.requiresRefresh)
-        return {
-          status: 'error',
-          message: '문서 목록이 변경되었습니다. 처음부터 다시 불러와 주세요.',
-        };
-      loaded = {
-        scope,
-        rows: data.items.map((item: DocumentListItem): LibraryRow =>
-          toRow(item),
-        ),
-        nextCursor: data.nextCursor,
-        incomplete: data.truncated || data.skipped.length > 0,
-        skipped: data.skipped,
-      };
-    }
+    const outcome = request.query
+      ? await searchLibrary(scope, request.query)
+      : await listLibrary(scope, request.cursor);
+    if (outcome.status !== 'ready') return outcome;
     if (!sameScope(scope, selectedScope(await connectionGateway.getState())))
       return {
         status: 'error',
@@ -274,7 +257,7 @@ export async function queryDocumentLibrary(
           message: '조회 중 연결이나 권한이 변경되었습니다.',
         },
       };
-    return { status: 'ready', result: loaded };
+    return outcome;
   } catch (error) {
     if (error instanceof ReadQueryError)
       return {
@@ -290,9 +273,24 @@ export async function queryDocumentLibrary(
   }
 }
 
+/** 미리보기와 내려받기가 함께 쓰는 원본 한 판본의 불변 참조입니다. */
+function sourceRequest(
+  item: LibrarySourceItem,
+  scope: LibraryScope,
+): SourcePreviewRequest {
+  return {
+    connectionId: scope.connectionId,
+    sourceId: item.sourceId,
+    sourceVersion: item.sourceVersion,
+    sourceSha256: item.sourceSha256,
+    sizeBytes: item.sizeBytes,
+    format: item.format,
+  };
+}
+
 /** 목록의 불변 원본 참조와 현재 범위를 그대로 사용해 보관 원본을 조회합니다. */
 export async function queryLibrarySourcePreview(
-  item: Extract<DocumentListItem, { kind: 'source' }>,
+  item: LibrarySourceItem,
   scope: LibraryScope,
 ): Promise<SourcePreviewResult> {
   try {
@@ -304,14 +302,9 @@ export async function queryLibrarySourcePreview(
           message: '조회 범위가 바뀌었습니다. 문서 목록을 새로고침해 주세요.',
         },
       };
-    const result = await documentsGateway.sourcePreview({
-      connectionId: scope.connectionId,
-      sourceId: item.sourceId,
-      sourceVersion: item.sourceVersion,
-      sourceSha256: item.sourceSha256,
-      sizeBytes: item.sizeBytes,
-      format: item.format,
-    });
+    const result = await documentsGateway.sourcePreview(
+      sourceRequest(item, scope),
+    );
     if (
       result.ok &&
       (result.data.sourceId !== item.sourceId ||
@@ -358,7 +351,7 @@ export async function queryLibrarySourcePreview(
 
 /** 내려받기 직전과 완료 뒤의 범위를 대조하고 불변 원본 참조만 전달합니다. */
 export async function downloadLibrarySource(
-  item: Extract<DocumentListItem, { kind: 'source' }>,
+  item: LibrarySourceItem,
   scope: LibraryScope,
 ): Promise<SourceDownloadResult> {
   const changed: SourceDownloadResult = {
@@ -371,14 +364,7 @@ export async function downloadLibrarySource(
   try {
     if (!sameScope(scope, selectedScope(await connectionGateway.getState())))
       return changed;
-    const result = await sourcesGateway.download({
-      connectionId: scope.connectionId,
-      sourceId: item.sourceId,
-      sourceVersion: item.sourceVersion,
-      sourceSha256: item.sourceSha256,
-      sizeBytes: item.sizeBytes,
-      format: item.format,
-    });
+    const result = await sourcesGateway.download(sourceRequest(item, scope));
     if (!sameScope(scope, selectedScope(await connectionGateway.getState())))
       return changed;
     return result;

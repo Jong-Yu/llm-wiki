@@ -4,6 +4,7 @@
 그 뒤 원문이 바뀌었거나 사라진 사실을 빼고 준다. 이전 판본은 `_topics/history/`에 전체 파일로 남긴다.
 """
 
+from hashlib import sha256
 import json
 import os
 
@@ -18,9 +19,8 @@ _NAME = "_topics"
 _ADDED_TERM_FIELDS = {"maybe_same": list}
 
 
-def matching_wiki(wiki, sections):
-    """지금 글과 글자가 같은 절에 기댄 내용만 남긴다. (위키, 뺀 사실 수)를 돌려준다."""
-    now = section_sources(sections)
+def matching_wiki(wiki, now):
+    """지금 글과 글자가 같은 절에 기댄 내용만 남긴다. now는 지금 글의 절 목록이다. (위키, 뺀 사실 수)를 돌려준다."""
     fresh = {key for key, item in wiki["sources"].items() if now.get(key) == item}
     good = lambda cites: all(cite["section"] in fresh for cite in cites)
     pages, withheld = {}, 0
@@ -141,8 +141,7 @@ class TopicStore:
             self.store._mkdir(self.directory)
             entry = {"names": names, "answer": answer, "note": note, "by": actor, "at": saved_at}
             with self.store._staged_file(self.directory, canonical_json_bytes({"version": 1, "answers": [*answers, entry]}), failures) as staged:
-                os.replace(staged.path, self.answers_path)
-                staged.consumed = True
+                staged.replace(self.answers_path)
         return {"names": names, "answer": answer, "cleanup_failures": len(failures)}
 
     def _sections(self, documents):
@@ -176,7 +175,7 @@ class TopicStore:
             return {"revision": None, "wiki": None, "changed_documents": [], "withheld_facts": 0}
         wiki = record["wiki"]
         sections, revisions = self._sections(wiki["documents"])
-        current, withheld = matching_wiki(wiki, sections)
+        current, withheld = matching_wiki(wiki, section_sources(sections))
         return {"revision": revision, "wiki": current,
                 "changed_documents": [item["document"] for item in wiki["documents"]
                                       if revisions.get(item["document"]) != item["revision"]],
@@ -204,10 +203,10 @@ class TopicStore:
                     # 채운 값이 아니라 저장돼 있던 글자 그대로 남긴다. 파일 이름이 그 글자의 판본이다.
                     with self.store._staged_file(history, self.path.read_bytes(), failures) as staged:
                         os.link(staged.path, target)
-            with self.store._staged_file(self.directory, canonical_json_bytes(record), failures) as staged:
-                os.replace(staged.path, self.path)
-                staged.consumed = True
-        return {"revision": canonical_json_hash(record), "topics": len(wiki["pages"]),
+            raw = canonical_json_bytes(record)
+            with self.store._staged_file(self.directory, raw, failures) as staged:
+                staged.replace(self.path)
+        return {"revision": sha256(raw).hexdigest(), "topics": len(wiki["pages"]),
                 "facts": sum(len(page["facts"]) for page in wiki["pages"].values()), "cleanup_failures": len(failures)}
 
     @staticmethod

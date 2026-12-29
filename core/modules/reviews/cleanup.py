@@ -1,7 +1,7 @@
 """Explicit preview → atomic selected archive → receipt/undo, using the review ledger."""
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timezone
-from hashlib import sha256
 from uuid import uuid4
 
 from core.common.cleanup import cleanup_details
@@ -11,7 +11,7 @@ from core.modules.documents.history import _offset
 from .render import verified_query
 from .store import ReviewStore
 from .values import _actor, _reason, _token, actor_basis
-from .state import _scope
+from .state import _saved_tokens, _scope
 from .contracts import ReviewConflictError
 from . import contracts
 from .cleanup_state import identifier, eligible, active_items, validate
@@ -30,7 +30,7 @@ class CleanupStore:
         def load():
             snapshot = self.reviews._render(source, raw, ledger, tokens, **self.scope)
             # Same full validation as review queries; cleanup must not conceal corrupt layers.
-            if snapshot["status"] == "ready" and snapshot["machine_graph"].get("schema_version") in (3, 4, 5, 6):
+            if snapshot["status"] == "ready" and snapshot["machine_graph"].get("schema_version") in contracts.SCHEMA_VERSIONS:
                 self.reviews._validate_all_layers(source, raw, ledger, tokens)
             return snapshot
         key = ("cleanup", str(self.store.data_dir), tokens["state_revision"], self.scope["domain"], self.scope["viewpoint"])
@@ -61,9 +61,9 @@ class CleanupStore:
             items = sorted((item for item in eligible(snapshot, self.scope) if item["item_id"] not in hidden),
                            key=lambda item: item["item_id"])
             revision = self._revision(snapshot)
-            capabilities = [{"kind": kind, "available": any(item["kind"] == kind for item in items),
-                "reason": "eligible_items" if any(item["kind"] == kind for item in items) else "no_eligible_items",
-                "count": sum(item["kind"] == kind for item in items)}
+            counts = Counter(item["kind"] for item in items)
+            capabilities = [{"kind": kind, "available": counts[kind] > 0,
+                "reason": "eligible_items" if counts[kind] else "no_eligible_items", "count": counts[kind]}
                 for kind in ("archive_rejected", "archive_pending_review")]
             capabilities += [
                 {"kind": "exact_duplicates", "available": False, "reason": "duplicate_claims_prevented_by_validation", "count": 0},
@@ -161,9 +161,7 @@ class CleanupStore:
                 if before_commit is not None:
                     before_commit()
                 encoded = self.reviews._commit_locked(document, ledger, failures)
-                tokens = {key: snapshot[key] for key in ("document", "source_revision", "graph_revision", "review_revision", "history_revision")}
-                tokens["review_revision"] = sha256(encoded).hexdigest()
-                revision = digest(tokens)
+                revision = _saved_tokens(snapshot, encoded)["state_revision"]
         except Exception as error:
             if failures:
                 error.cleanup_failures = tuple(failures)

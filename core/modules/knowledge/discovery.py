@@ -65,10 +65,11 @@ def _document_matches(self, entry, needle, include_history, omissions=None):
         return
     machine = entry.get("machine_graph") or {}
     if machine.get("status") == "ready":
+        extracted = {entity["id"]: entity for entity in machine.get("entities", [])}
         for layer, graph in (("machine", machine), ("reviewed", entry.get("effective_graph") or {})):
             for entity in graph.get("entities", []):
                 # Expert entities are emitted with their real policy origin.
-                if entity not in machine.get("entities", []):
+                if extracted.get(entity["id"]) != entity:
                     continue
                 ref = {**self._base_ref(entry, "entity", layer, entity), "entity_id": entity["id"]}
                 for field in ("label", "id"):
@@ -160,14 +161,20 @@ def find(self, text, *, documents=None, include_history=False, application_conte
         selected = paths or capture.scan_documents()
         matches, identities = [], set()
         skipped = []
+
+        def keep(match):
+            """같은 참조·필드·글은 한 번만 담는다. limit보다 하나 더 담기면 잘렸다는 뜻이라 False로 멈추게 한다."""
+            if len(matches) <= limit:
+                key = _hash({"ref": match["target_ref"], "field": match["matched_field"], "text": match["original_text"]})
+                if key not in identities:
+                    matches.append(match)
+                    identities.add(key)
+            return len(matches) <= limit
+
         for document in selected:
             entry = capture.document(document, purpose="discovery", required_by=["find"], full=True)
             for match in self._document_matches(entry, needle, include_history, skipped):
-                key = _hash({"ref": match["target_ref"], "field": match["matched_field"], "text": match["original_text"]})
-                if key not in identities and len(matches) <= limit:
-                    matches.append(match)
-                    identities.add(key)
-                if len(matches) > limit:
+                if not keep(match):
                     break
         for cid in capture.scan_correspondences():
             detail = capture.correspondence(cid, purpose="discovery", required_by=["find"], evaluate=True)
@@ -177,10 +184,8 @@ def find(self, text, *, documents=None, include_history=False, application_conte
             if paths and not set(paths).intersection(detail.get("documents", {}).values()):
                 continue
             for match in self._correspondence_matches(detail, needle, include_history):
-                key = _hash({"ref": match["target_ref"], "field": match["matched_field"], "text": match["original_text"]})
-                if key not in identities and len(matches) <= limit:
-                    matches.append(match)
-                    identities.add(key)
+                if not keep(match):
+                    break
         truncated = len(matches) > limit or bool(skipped)
         if len(matches) > limit:
             skipped.append({"component": "matches", "phase": "output", "reason": "result_limit", "required_by": ["find"]})

@@ -94,21 +94,35 @@ def unit_target(unit):
     return dict(unit_id=unit['unit_id'])
 
 
-def binding(report, selected, *, allow_page_unit=False):
-    """새 위치를 추정하지 않고 실제 단위 또는 원보고의 명시 누락 위치에만 연결한다."""
+class UnitIndex:
+    """보고 하나의 단위를 ID와 단일 페이지로 찾는다. 같은 위치의 단위는 모두 남겨 모호함을 숨기지 않는다."""
+
+    def __init__(self, report):
+        self.by_id, self.by_page = {}, {}
+        for unit in report['manifest']['units']:
+            self.by_id.setdefault(unit['unit_id'], []).append(unit)
+            selected = unit_target(unit)
+            if 'page' in selected:
+                self.by_page.setdefault(selected['page'], []).append(unit)
+
+
+def binding(report, selected, *, allow_page_unit=False, index=None):
+    """새 위치를 추정하지 않고 실제 단위 또는 원보고의 명시 누락 위치에만 연결한다.
+
+    한 보고의 여러 위치를 연결할 때는 같은 index를 넘겨 전체 단위를 다시 훑지 않는다.
+    """
     selected = target(selected)
     manifest, parts = report['manifest'], report['components']
     if 'whole_document' in selected:
         return dict(unit_id=None, original_unit_sha256=canonical_json_hash(parts), location=dict(kind='whole'))
+    index = index or UnitIndex(report)
     if 'unit_id' in selected:
-        matches = [unit for unit in manifest['units'] if unit['unit_id'] == selected['unit_id']]
+        matches = index.by_id.get(selected['unit_id'], [])
         # 단일 페이지 단위는 page 계약 하나로만 식별해 중복 수정 선택을 막는다.
         if matches and 'page' in unit_target(matches[0]) and not allow_page_unit:
             raise JobValidationError('A single PDF page must use its page target.')
     else:
-        page = selected['page']
-        matches = [unit for unit in manifest['units'] if unit['location'].get('kind') == 'pages'
-                   and unit['location'].get('start') == page and unit['location'].get('end') == page]
+        matches = index.by_page.get(selected['page'], [])
     if len(matches) == 1 and matches[0]['unit_id'] in parts:
         unit = matches[0]
         return dict(unit_id=unit['unit_id'], original_unit_sha256=sha256(parts[unit['unit_id']].encode()).hexdigest(),
@@ -128,19 +142,23 @@ def selection_revision(items):
         for item in items if item.get('correction_ref')], key=target_key))
 
 
-def needs_input(report, selected):
-    """문자가 없거나 실제 누락인 위치는 usable 표시만으로 해결되지 않는다."""
-    selected = target(selected)
-    if selected.get('whole_document'):
-        return not report['manifest']['complete']
-    try:
-        bound = binding(report, selected)
-    except JobValidationError:
-        return True
-    if bound['unit_id'] is None or not report['components'][bound['unit_id']].strip():
-        return True
-    return any(range_target(report['manifest'], report['components'], item) == selected
-               and item.split(': ', 1)[-1] != LOW for item in report['manifest']['unread_ranges'])
+def inputs_required(report, items):
+    """위치마다 사용자의 입력이 필요한지. 문자가 없거나 실제 누락인 위치는 usable 표시만으로 해결되지 않는다."""
+    manifest, parts = report['manifest'], report['components']
+    index = UnitIndex(report)
+    unread = {target_key(range_target(manifest, parts, item)) for item in manifest['unread_ranges']
+              if item.split(': ', 1)[-1] != LOW}
+
+    def required(selected):
+        if selected.get('whole_document'):
+            return not manifest['complete']
+        try:
+            unit_id = binding(report, selected, index=index)['unit_id']
+        except JobValidationError:
+            return True
+        return unit_id is None or not parts[unit_id].strip() or target_key(selected) in unread
+
+    return [required(target(item)) for item in items]
 
 
 def validate_reference(value):
@@ -177,13 +195,13 @@ def publish(plans, workflow, report, body, authorize, now):
     return plans._publish_locked('corrections', body.request_id, payload, manifest, {'text': content}, authorize)
 
 
-def load(plans, reference, *, workflow_id, source_ref, conversion_ref, report, page=None, selected_target=None):
+def load(plans, reference, *, workflow_id, source_ref, conversion_ref, report, selected_target, index=None):
     """보정 본문·소유 관점·원보고 위치/hash를 함께 확인한다. 구 page 보정도 그대로 읽는다."""
     validate_reference(reference)
-    selected = target(selected_target if selected_target is not None else dict(page=page))
+    selected = target(selected_target)
     manifest, _, components = plans._load_locked('corrections',
         reference['correction_id'], reference['correction_revision'])
-    bound = binding(report, selected)
+    bound = binding(report, selected, index=index)
     content = components.get('text')
     actor = manifest.get('actor') or {}
     stored_target = manifest.get('target', dict(page=manifest.get('page')))
@@ -212,7 +230,8 @@ def load(plans, reference, *, workflow_id, source_ref, conversion_ref, report, p
 
 def selected(plans, workflow, report):
     """현재 선택된 참조만 읽으며 이전 보정 묶음은 그대로 보존한다."""
-    return [load(plans, item['correction_ref'], workflow_id=workflow['workflow_id'],
+    index = UnitIndex(report)
+    return [load(plans, item['correction_ref'], index=index, workflow_id=workflow['workflow_id'],
         source_ref=workflow['source_ref'], conversion_ref=workflow['conversion_ref'],
         selected_target=target(item), report=report) for item in workflow['pages'] if item.get('correction_ref')]
 
@@ -221,7 +240,7 @@ def effective_units(report, corrections):
     """원보고와 별도인 유효 입력을 만든다. 누락 위치만 추가하고 전체 대체 선택은 우선한다."""
     parts = dict(report['components'])
     units = [dict(unit) for unit in report['manifest']['units']]
-    seen = set()
+    index, seen = UnitIndex(report), set()
     whole = None
     for correction in corrections:
         selected = target(correction)
@@ -229,7 +248,7 @@ def effective_units(report, corrections):
         if key in seen:
             raise JobValidationError('A corrected target must not be repeated.')
         seen.add(key)
-        bound = binding(report, selected)
+        bound = binding(report, selected, index=index)
         validate_content(correction['content'], correction['method'], selected, bound)
         if 'whole_document' in selected:
             whole = correction
@@ -250,10 +269,6 @@ def effective_units(report, corrections):
     if sum(len(text.encode()) for text in parts.values()) > MAX_EFFECTIVE_TEXT_BYTES:
         raise InputLimitError('The corrected conversion text exceeds its complete byte limit.')
     return units, parts
-
-
-def effective_parts(report, corrections):
-    return effective_units(report, corrections)[1]
 
 
 def resolution(report, corrections):

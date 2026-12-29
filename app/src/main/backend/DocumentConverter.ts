@@ -19,6 +19,7 @@ import {
 } from 'docx';
 import type { ILevelsOptions, ParagraphChild } from 'docx';
 import { diagramImages, diagramSvgs } from './diagramImages';
+import { closeIndex, safeLink } from '../../shared/markdownOutline';
 import type { DiagramImage, DiagramImages, DiagramSvgs } from './diagramImages';
 
 /** 변환 실행 실패입니다. 본문·경로·도구 오류 원문은 담지 않습니다. */
@@ -60,24 +61,24 @@ export function parseMarkdown(content: string): Token[] {
   return createParser().parse(content, {});
 }
 
-/** Markdown을 독립 HTML 문서 문자열로 바꿉니다. 스크립트·외부 요청을 허용하지 않습니다. */
+/** 해석한 Markdown을 독립 HTML 문서 문자열로 바꿉니다. 스크립트·외부 요청을 허용하지 않습니다. */
 export function markdownToHtml(
-  content: string,
+  tokens: Token[],
   title: string,
-  diagrams: DiagramSvgs = new Map(),
+  diagrams: DiagramSvgs,
 ): string {
   const parser = createParser();
   const fence = parser.renderer.rules.fence;
   type FenceRule = NonNullable<typeof fence>;
   parser.renderer.rules.fence = (...args: Parameters<FenceRule>): string => {
-    const [tokens, index] = args;
-    const drawn = diagrams.get(tokens[index]?.content ?? '');
+    const [fences, index] = args;
+    const drawn = diagrams.get(fences[index]?.content ?? '');
     if (drawn) return `<figure>${drawn.svg}</figure>`;
     return fence ? fence(...args) : '';
   };
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${parser.utils.escapeHtml(
     title,
-  )}</title>${PDF_STYLE}</head><body>${parser.render(content)}</body></html>`;
+  )}</title>${PDF_STYLE}</head><body>${parser.renderer.render(tokens, parser.options, {})}</body></html>`;
 }
 
 /** Markdown을 독립 HTML 한 파일로 저장하고 경로를 돌려줍니다. */
@@ -87,8 +88,9 @@ export async function markdownToHtmlFile(
   directory: string,
 ): Promise<string> {
   const output = join(directory, 'out.html');
-  const diagrams = await diagramSvgs(parseMarkdown(content));
-  await writeFile(output, markdownToHtml(content, title, diagrams), 'utf8');
+  const tokens = parseMarkdown(content);
+  const diagrams = await diagramSvgs(tokens);
+  await writeFile(output, markdownToHtml(tokens, title, diagrams), 'utf8');
   return output;
 }
 
@@ -103,27 +105,8 @@ type ListContext = {
 type Context = { list: ListContext | null; quote: boolean };
 type Block = Paragraph | Table;
 
-/** 열린 토큰과 짝이 되는 닫는 토큰의 위치를 찾습니다. */
-function closeIndex(tokens: Token[], open: number): number {
-  let depth = 0;
-  for (let index = open; index < tokens.length; index += 1) {
-    depth += tokens[index]?.nesting ?? 0;
-    if (depth === 0) return index;
-  }
-  return tokens.length - 1;
-}
-
-/** 허용한 주소 형식만 연결로 만들고 나머지는 글자로 둡니다. */
-function safeLink(href: string | number | null): string | null {
-  if (typeof href !== 'string' || !href) return null;
-  return /^(https?:|mailto:)/i.test(href) ? href : null;
-}
-
 /** 줄 안의 강조·코드·연결을 글자 조각으로 바꿉니다. */
-function inlineRuns(
-  children: Token[] | null,
-  mono: boolean = false,
-): ParagraphChild[] {
+function inlineRuns(children: Token[] | null): ParagraphChild[] {
   const runs: ParagraphChild[] = [];
   const marks: Marks = { bold: false, italics: false, strike: false };
   let link: { href: string; runs: TextRun[] } | null = null;
@@ -131,13 +114,13 @@ function inlineRuns(
     if (link) link.runs.push(run);
     else runs.push(run);
   };
-  const text = (value: string, extra: { code?: boolean } = {}): TextRun =>
+  const text = (value: string, code: boolean = false): TextRun =>
     new TextRun({
       text: value,
       bold: marks.bold,
       italics: marks.italics,
       strike: marks.strike,
-      ...(extra.code || mono ? { font: MONO_FONT } : {}),
+      ...(code ? { font: MONO_FONT } : {}),
       ...(link ? { style: 'Hyperlink' } : {}),
     });
   for (const token of children ?? []) {
@@ -146,7 +129,7 @@ function inlineRuns(
         push(text(token.content));
         break;
       case 'code_inline':
-        push(text(token.content, { code: true }));
+        push(text(token.content, true));
         break;
       case 'softbreak':
         push(text(' '));
@@ -212,7 +195,6 @@ function table(tokens: Token[]): Table {
       if (token?.type !== 'th_open' && token?.type !== 'td_open') continue;
       const header = token.type === 'th_open';
       const inline = tokens[cell + 1];
-      const runs = inlineRuns(inline?.children ?? null);
       cells.push(
         new TableCell({
           children: [
@@ -224,7 +206,7 @@ function table(tokens: Token[]): Table {
                       bold: true,
                     }),
                   ]
-                : runs,
+                : inlineRuns(inline?.children ?? null),
             }),
           ],
           shading: header ? { fill: 'EEEEEE' } : undefined,

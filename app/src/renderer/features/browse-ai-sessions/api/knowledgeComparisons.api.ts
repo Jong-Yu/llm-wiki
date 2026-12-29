@@ -12,7 +12,7 @@ type ComparisonPage = Extract<
   KnowledgeComparisonPageResult,
   { ok: true }
 >['data'];
-type ComparisonDetail = Extract<
+export type ComparisonDetail = Extract<
   KnowledgeComparisonDetailResult,
   { ok: true }
 >['data'];

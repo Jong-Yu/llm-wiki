@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import type { BrowserWindow, SaveDialogReturnValue } from 'electron';
 import {
   desktopMarkdownExportRequestSchema,
-  exportExtension,
   markdownExportFilename,
 } from '@contracts/fileExports.contract';
 import type {
@@ -23,24 +22,11 @@ type ExportConnection = Pick<
   'analysisContext' | 'isAnalysisCurrent'
 >;
 type SaveOutcome = { warning?: string };
-type ExportEffects = {
-  choose: (
-    parent: BrowserWindow,
-    filename: string,
-    format?: ExportFormat,
-  ) => Promise<SaveDialogReturnValue>;
-  /** md·txt는 본문 그대로이며 나머지 형식만 변환합니다. 생략하면 내장 변환기를 사용합니다. */
-  convert?: (
-    format: ExportFormat,
-    content: string,
-    title: string,
-  ) => Promise<string | Uint8Array>;
-  save: (
-    destination: string,
-    content: string | Uint8Array,
-    current: () => boolean,
-  ) => Promise<SaveOutcome>;
-};
+type ChooseDestination = (
+  parent: BrowserWindow,
+  filename: string,
+  format: ExportFormat,
+) => Promise<SaveDialogReturnValue>;
 
 /** 연결 변경은 파일 저장 오류와 구별하며 아직 공개하지 않은 임시 파일만 정리합니다. */
 class ExportScopeChanged extends Error {}
@@ -53,7 +39,6 @@ export async function saveMarkdownExport(
 ): Promise<SaveOutcome> {
   const temporary = join(dirname(destination), `.wiki-export-${randomUUID()}`);
   const file = await open(temporary, 'wx', 0o600);
-  let committed = false;
   let cleanupFailed = false;
   try {
     try {
@@ -67,13 +52,12 @@ export async function saveMarkdownExport(
     if (!current()) throw new ExportScopeChanged();
     // link는 기존 파일·심볼릭 링크를 교체하지 않으며 완성된 바이트만 공개합니다.
     await link(temporary, destination);
-    committed = true;
   } finally {
     await unlink(temporary).catch((): void => {
       cleanupFailed = true;
     });
   }
-  return committed && cleanupFailed
+  return cleanupFailed
     ? { warning: '파일은 저장했지만 임시 내보내기 파일을 정리하지 못했습니다.' }
     : {};
 }
@@ -82,7 +66,7 @@ export async function saveMarkdownExport(
 async function chooseMarkdownDestination(
   parent: BrowserWindow,
   filename: string,
-  format: ExportFormat = 'md',
+  format: ExportFormat,
 ): Promise<SaveDialogReturnValue> {
   const { dialog } = await import('electron');
   const label = {
@@ -96,12 +80,12 @@ async function chooseMarkdownDestination(
   return dialog.showSaveDialog(parent, {
     title: `${label} 파일 저장`,
     defaultPath: filename,
-    filters: [{ name: label, extensions: [exportExtension(format)] }],
+    filters: [{ name: label, extensions: [format] }],
   });
 }
 
 /** 텍스트(md·txt)는 편집본 그대로, 나머지는 변환한 바이트를 돌려줍니다. */
-async function defaultConvert(
+async function convert(
   format: ExportFormat,
   content: string,
   title: string,
@@ -121,18 +105,15 @@ function failure(code: string, message: string): MarkdownExportResult {
 /** 같은 편집 범위에서 고른 새 파일에 현재 Markdown 바이트만 저장합니다. */
 export class MarkdownExportService {
   readonly #connection: ExportConnection;
-  readonly #effects: ExportEffects;
+  readonly #choose: ChooseDestination;
   #exporting = false;
 
   constructor(
     connection: ExportConnection,
-    effects: ExportEffects = {
-      choose: chooseMarkdownDestination,
-      save: saveMarkdownExport,
-    },
+    choose: ChooseDestination = chooseMarkdownDestination,
   ) {
     this.#connection = connection;
-    this.#effects = effects;
+    this.#choose = choose;
   }
 
   /** 중복 저장 창을 막고 대기 중 연결·호출 창 변경을 쓰기 직전까지 확인합니다. */
@@ -170,7 +151,7 @@ export class MarkdownExportService {
       const current = (): boolean =>
         senderCurrent() && this.#connection.isAnalysisCurrent(context);
       if (!current()) return changed();
-      const destination = await this.#effects.choose(
+      const destination = await this.#choose(
         parent,
         markdownExportFilename(request.title, format),
         format,
@@ -186,13 +167,9 @@ export class MarkdownExportService {
         return failure(refreshed.error.code, refreshed.error.message);
       if (!current()) return changed();
       // 저장 위치를 고른 뒤 변환합니다. 변환 실패 때는 파일을 만들지 않습니다.
-      const converted = await (this.#effects.convert ?? defaultConvert)(
-        format,
-        request.content,
-        request.title,
-      );
+      const converted = await convert(format, request.content, request.title);
       if (!current()) return changed();
-      const outcome = await this.#effects.save(
+      const outcome = await saveMarkdownExport(
         destination.filePath,
         converted,
         current,

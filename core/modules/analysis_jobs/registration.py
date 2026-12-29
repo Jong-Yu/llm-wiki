@@ -18,9 +18,22 @@ def registration(job):
     return value
 
 
+def _validate_base(value, *, approved):
+    """이어 쓸 문서의 기준 판본. 문서의 이름표는 서버가 접수할 때만 채운다."""
+    from core.modules.documents.metadata import validate_metadata
+    if type(value) is not dict or set(value) != ({"revision", "metadata"} if approved else {"revision"}):
+        raise JobValidationError("A document update needs the exact current revision.")
+    revision(value["revision"])
+    if approved:
+        validate_metadata({"schema_version": 1, **value["metadata"]}, stored=True)
+
+
 def validate(value, *, approved=False):
     fields = {"mode", "title", "conversion_ref"}
     extra = {"approved_corrections", "approval_ref"}
+    if type(value) is dict and "base" in value:
+        _validate_base(value["base"], approved=approved)
+        fields = fields | {"base"}
     if (type(value) is not dict or (set(value) != fields and not (approved and set(value) == fields | extra))
             or value["mode"] != "preserve" or type(value["title"]) is not str
             or not value["title"].strip() or len(value["title"]) > 200):
@@ -80,7 +93,8 @@ def original_path(sources, source_id, source_version):
     return old / "original"
 
 
-def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, authorize, conversion_ref=None):
+def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, authorize, conversion_ref=None,
+           base_revision=None):
     if type(source_ref) is not dict or set(source_ref) != {
             "source_id", "source_version", "source_sha256", "registration_revision"}:
         raise JobValidationError("A complete original source reference is required.")
@@ -88,7 +102,8 @@ def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, au
         source_id=source_ref["source_id"], source_version=source_ref["source_version"],
         source_sha256=source_ref["source_sha256"], expected_registration_revision=source_ref["registration_revision"],
         targets=[document], outputs=["wiki", "ontology"], authorize=authorize,
-        registration={"mode": "preserve", "title": title, "conversion_ref": conversion_ref})
+        registration={"mode": "preserve", "title": title, "conversion_ref": conversion_ref,
+                      **({"base": {"revision": base_revision}} if base_revision is not None else {})})
 
 
 # 위키 정리본 v3(D-200)은 wiki_render가 단위별로 조립한다. 아래 v2는 v3 전에 접수한 작업을 같은 바이트로
@@ -195,9 +210,11 @@ def materialize(jobs, job, actor, *, historical=False):
         if value.get('approved_corrections'):
             from core.modules.analysis_plans import corrections
             raw_report = dict(manifest=manifest, components=parts)
+            index = corrections.UnitIndex(raw_report)
             corrected = [corrections.load(plans, item['correction_ref'],
                 workflow_id=value['approval_ref']['workflow_id'], source_ref=reference, conversion_ref=ref,
-                selected_target=corrections.target(item), report=raw_report) for item in value['approved_corrections']]
+                selected_target=corrections.target(item), report=raw_report, index=index)
+                for item in value['approved_corrections']]
             units, parts = corrections.effective_units(raw_report, corrected)
         report = {key: manifest[key] for key in ("method", "complete", "unread_ranges", "warnings",
                     "coverage", "original_coverage", "units")}
@@ -231,8 +248,9 @@ def materialize(jobs, job, actor, *, historical=False):
             report["unit_count"] = len(report.pop("units"))
             if len(report.get("effective_units", ())) > MAX_LISTED_UNITS:
                 report["effective_unit_count"] = len(report.pop("effective_units"))
-    content = render_document(body, title=value["title"], document_id=job["job_id"],
-                              source={"id": source["source_id"], "version": source["source_version"]})
+    # 이어 쓰는 문서는 사람이 붙인 제목·태그·설명과 문서 번호를 그대로 두고 본문과 원본 판본만 바꾼다.
+    kept = value["base"]["metadata"] if "base" in value else {"title": value["title"], "document_id": job["job_id"]}
+    content = render_document(body, **kept, source={"id": source["source_id"], "version": source["source_version"]})
     return content, {"schema_version": 1, "mode": "preserve", "source_ref": reference,
         "conversion_ref": value["conversion_ref"], "author": "AI", "actor": job["actor"],
         "semantic_validation": "not_run", "body_sha256": sha256(body.encode()).hexdigest(),
@@ -242,10 +260,12 @@ def materialize(jobs, job, actor, *, historical=False):
 def confirm(jobs, job, receipt):
     """저장 함수의 성공 증거에서만 최초 MD 판본을 연결한다. 본문을 다시 저장하지 않는다."""
     from . import records
+    value = registration(job)
     path = jobs.job_root(job["job_id"]) / "conversion.json"
     report = records.read(jobs, path)
     reference = {"document": receipt["document"], "revision": receipt["source_revision"],
-                 "body_revision": report["body_sha256"], "document_id": job["job_id"]}
+                 "body_revision": report["body_sha256"],
+                 "document_id": value["base"]["metadata"]["document_id"] if "base" in value else job["job_id"]}
     if report["first_markdown"] is not None and report["first_markdown"] != reference:
         raise JobCorruptError("The first converted Markdown must not be replaced.")
     if report["planned_document_revision"] != reference["revision"]:

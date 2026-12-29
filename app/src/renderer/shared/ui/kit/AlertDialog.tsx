@@ -13,17 +13,14 @@ export function AlertDialog(
 
 type AlertDialogContentProps = ComponentProps<
   typeof AlertDialogPrimitive.Content
-> & {
-  container?: HTMLElement | null;
-};
+>;
 
 export function AlertDialogContent({
   className,
-  container,
   ...props
 }: AlertDialogContentProps): JSX.Element {
   return (
-    <AlertDialogPrimitive.Portal container={usePortalContainer(container)}>
+    <AlertDialogPrimitive.Portal container={usePortalContainer()}>
       <AlertDialogPrimitive.Overlay
         data-slot="alert-dialog-overlay"
         className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"

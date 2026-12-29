@@ -6,7 +6,6 @@ inputs/assembly에, 저장은 서버의 기존 결과 도구에 맡긴다. 토�
 """
 
 import asyncio
-from contextlib import nullcontext
 from hashlib import sha256
 import json
 import os
@@ -19,7 +18,6 @@ from core.client.inputs import receive_input, load_input
 from core.client.transport import AnalysisClientError, tool_call
 from .assembly import assemble_input
 from .part_artifacts import EXECUTION_FIELDS
-from .lease import LeaseKeeper
 from .contracts import MAX_LITERAL_SOURCE_BYTES
 
 
@@ -88,11 +86,14 @@ async def _store_result(client, tool, arguments, directory):
 
 
 async def run_analysis(http, client, *, tenant, job_id, run_id, directory, original, source_ref,
-                       job_revision, lease_revision, fixed_input, adapter, context_documents=None,
+                       job_revision, lease, timings, fixed_input, adapter, context_documents=None,
                        completed_stages=None, prior_receipts=None, semantic_check=False, input_view="full",
                        rules_view="full", execution_configuration=None, execution_config_sha256=None,
-                       session_registry=None, timings=None, part_cache=None, lease=None):
-    """한 문서를 저장한다. 수정 가능한 초안 검사만 두 번까지 고치며 저장은 재시도하지 않는다."""
+                       session_registry=None, part_cache=None):
+    """한 문서를 저장한다. 수정 가능한 초안 검사만 두 번까지 고치며 저장은 재시도하지 않는다.
+
+    lease는 호출하는 쪽이 입력을 받기 전에 열어 끝까지 갱신하는 사용권이다.
+    """
     from .rule_selection import rules_view_configuration
     rules_view_configuration(rules_view)
     work = _AnalysisRun(http, client, tenant=tenant, job_id=job_id, run_id=run_id, directory=directory,
@@ -100,11 +101,9 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
         context_documents=context_documents, completed_stages=completed_stages, prior_receipts=prior_receipts,
         semantic_check=semantic_check, input_view=input_view, rules_view=rules_view,
         execution_configuration=execution_configuration, execution_config_sha256=execution_config_sha256,
-        session_registry=session_registry, timings=timings, part_cache=part_cache)
+        session_registry=session_registry, timings=timings, part_cache=part_cache, lease=lease)
     try:
-        async with (nullcontext(lease) if lease is not None
-                    else LeaseKeeper(http, **work.common, lease_revision=lease_revision)) as work.lease:
-            return await work.run()
+        return await work.run()
     except BaseException as error:
         await work.report_failure(error)
         raise
@@ -115,9 +114,8 @@ class _AnalysisRun:
 
     def __init__(self, http, client, *, tenant, job_id, run_id, directory, original, source_ref, revision, fixed_input,
                  adapter, context_documents, completed_stages, prior_receipts, semantic_check, input_view, rules_view,
-                 execution_configuration, execution_config_sha256, session_registry, timings, part_cache):
+                 execution_configuration, execution_config_sha256, session_registry, timings, part_cache, lease):
         from .observations import ObservedAdapter
-        from .timings import StageTimings
         self.http, self.client, self.directory = http, client, directory
         self.common = {"tenant": tenant, "job_id": job_id, "run_id": run_id}
         self.original, self.source_ref, self.fixed_input = original, source_ref, fixed_input
@@ -126,9 +124,9 @@ class _AnalysisRun:
         self.execution_configuration = execution_configuration
         self.execution_config_sha256 = execution_config_sha256
         self.session_registry, self.part_cache = session_registry, part_cache
-        self.timings = timings or StageTimings()
+        self.timings = timings
         self.underlying_adapter, self.adapter = adapter, ObservedAdapter(adapter, timings=self.timings)
-        self.lease = None
+        self.lease = lease
         # 서버가 마지막으로 확인해 준 작업 버전. 저장할 때마다 영수증의 값으로 바뀐다.
         self.revision = revision
         self.receipts, self.executions, self.semantic_reports = list(prior_receipts or []), [], []

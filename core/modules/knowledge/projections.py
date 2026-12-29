@@ -4,7 +4,6 @@
 # 전체 raw 원장을 그대로 노출하지 않되 선택한 판단을 이해하는 데 필요한 연결 이력과 누락 범위를 유지한다.
 
 from core.modules.knowledge.schema import ConceptLimitError
-from core.modules.knowledge.schema import ConceptValidationError
 from .values import _audit_refs
 from core.modules.ontology.context import _context_selection
 from .values import _display_collection
@@ -16,7 +15,7 @@ from copy import deepcopy
 
 def _document_projection(self, entry, selected_event_ids=()):
     # deepcopy는 내부 dict/list와 별개 사본을 만든다. 응답 모양을 바꾸면서 원래 캡처를 수정하지 않는다.
-    result = {name: deepcopy(value) for name, value in entry.items() if name not in {"ledger", "snapshot", "content", "tokens", "history"}}
+    result = {name: deepcopy(value) for name, value in entry.items() if name not in {"snapshot", "content", "history"}}
     result.setdefault("document", entry["document"])
     for claim in result.get("claims", []):
         claim["original_collection"] = claim.get("original_collection", claim["collection"])
@@ -37,7 +36,7 @@ def _document_projection(self, entry, selected_event_ids=()):
     return result
 
 def _correspondence_projection(detail, selected_event_ids=()):
-    result = {name: deepcopy(value) for name, value in detail.items() if name not in {"ledger", "history"}}
+    result = {name: deepcopy(value) for name, value in detail.items() if name != "history"}
     history = detail.get("history", [])
     refs = set(selected_event_ids) | {item["event_id"] for item in [*detail.get("reviews", []), *detail.get("policies", [])]}
     refs.update(item.get("origin_event_id") for item in [*detail.get("reviews", []), *detail.get("policies", [])])
@@ -69,11 +68,6 @@ def _contexts(self, docs, actor):
 def _finish(self, result, capture, policy_revision, profile, tenant, requested_as_of, extra_skipped, truncated, *, output_limit):
     """실제 조회 범위·누락·출력 제한을 보존하고 캡처 전체와 표시 결과의 버전을 구분한다."""
     # 출력 용량과 완전성·범위를 확인하고 snapshot/view 지문을 계산한다. 일부 결과를 전체 조회 성공으로 과장하지 않는다.
-    if self.budgets is not None and "output_bytes" in self.budgets:
-        value = self.budgets["output_bytes"]
-        if type(value) is not int or value < 0:
-            raise ConceptValidationError("output_bytes must be a nonnegative integer")
-        output_limit = min(output_limit, value)
     skipped = [*deepcopy(capture.skipped), *extra_skipped]
     capture_complete = bool(capture.complete)
     entries = result.get("documents", [])

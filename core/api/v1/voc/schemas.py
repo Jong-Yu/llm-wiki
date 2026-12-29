@@ -1,4 +1,4 @@
-"""오류 보고의 단일 텍스트 입력과 저장 확인 응답이다."""
+"""오류 보고의 본문·선택 첨부 정보·화면 사진과 저장 확인 응답이다."""
 
 from pydantic import Field, field_validator
 

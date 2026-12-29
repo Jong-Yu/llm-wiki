@@ -109,7 +109,7 @@ async def _save(request, tenant, token, template_id=None):
             scope = reauthorize(request, tenant, token, "source_write", value.profile)
             content = stream.read(MAX_FILE_BYTES + 1) if stream is not None else None
             thumbnail = extras["thumbnail"].read(MAX_THUMBNAIL_BYTES + 1) if extras["thumbnail"] is not None else None
-            result, original = TemplateStore(scope).save(request_id=value.request_id, name=value.name, include_content=True,
+            result, original = TemplateStore(scope).save(request_id=value.request_id, name=value.name,
                 instructions=value.instructions, filename=filename, content=content, template_id=template_id,
                 expected_revision=getattr(value, "expected_revision", None),
                 category=extras["category"], example_questions=extras["example_questions"], thumbnail=thumbnail,
@@ -136,7 +136,7 @@ async def update_template(request: Request, tenant: str, template_id: Identifier
 async def archive_template(request: Request, tenant: str, template_id: Identifier, token: Annotated[str, Depends(credential)]):
     """새 요청 목록에서 제외하고 과거 대화가 참조한 판본은 계속 보존한다."""
     def execute(scope, value):
-        result, original = TemplateStore(scope).archive(template_id, request_id=value.request_id, include_content=True,
+        result, original = TemplateStore(scope).archive(template_id, request_id=value.request_id,
             expected_revision=value.expected_revision,
             before_commit=commit_guard(request, tenant, token, "source_write", scope))
         return _committed_detail(result, original)

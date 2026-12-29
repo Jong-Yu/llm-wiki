@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { JSX, KeyboardEvent, RefObject } from 'react';
 import type { QuestionClarificationOptionDetail } from '@contracts/questionRuns.contract';
+import { QUESTION_LIMIT } from '../model/chatState';
 import type { ChatTurn } from '../model/chatState';
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
@@ -68,7 +69,7 @@ function ClarificationForm({
           onDraft(value);
         },
         onKeyDown,
-        maxLength: 16000,
+        maxLength: QUESTION_LIMIT,
       }}
       textareaRef={textareaRef}
       disabled={disabled}

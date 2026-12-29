@@ -21,6 +21,7 @@ from core.modules.documents.store import WikiStore
 from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
+from core.tests.poc_storage.fixtures import canonical_files
 
 
 class JobReadIndexTests(unittest.TestCase):
@@ -58,8 +59,7 @@ class JobReadIndexTests(unittest.TestCase):
     def snapshot(self):
         # Only this new derived cache is exempt. Wiki, complete history and all
         # original source/job/owner/lease/request bytes remain in the comparison.
-        return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in self.root.rglob("*")
-                if path.is_file() and path.relative_to(self.root).parts[0] != "_index"}
+        return canonical_files(self.root)
 
     @staticmethod
     def state_reads(calls):

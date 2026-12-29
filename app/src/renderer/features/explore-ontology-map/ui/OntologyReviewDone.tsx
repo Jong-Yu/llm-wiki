@@ -28,8 +28,6 @@ export type UseRelationTodo = (active: boolean) => RelationTodoCounts | null;
 export type ReviewNextDocument = {
   document: string;
   pending: number;
-  /** 두 문서에 함께 나오는 개념(다음 문서를 읽었을 때만). */
-  shared: string | null;
 };
 
 type OntologyReviewDoneProps = {
@@ -41,30 +39,6 @@ type OntologyReviewDoneProps = {
   onNext: (document: string) => void;
   onMap: () => void;
 };
-
-/** 두 문서에 함께 나오는 개념 이름 중 첫째입니다(시안 ‘같은 개념 ‘경고 관리자’가 나옵니다’). */
-export function sharedConcept(
-  done: OntologyReviewRow[],
-  next: OntologyReviewRow[],
-): string | null {
-  const mine = conceptLabels(done);
-  for (const label of conceptLabels(next)) if (mine.has(label)) return label;
-  return null;
-}
-
-/** 관계 이름표 ‘주체 → 관계 → 대상’에서 주체와 대상을 모읍니다. */
-function conceptLabels(rows: OntologyReviewRow[]): Set<string> {
-  const names = new Set<string>();
-  for (const row of rows) {
-    const parts = row.label.split(' → ');
-    if (parts.length < 3) continue;
-    names.add(parts[0]);
-    // 속성은 대상 자리가 값이라 개념이 아닙니다.
-    if (row.claim.value.object !== undefined)
-      names.add(parts[parts.length - 1]);
-  }
-  return names;
-}
 
 /** 시안 OD-07: 한 문서의 관계를 모두 판단한 뒤 결과 수와 다음 문서를 보입니다. */
 export function OntologyReviewDone({
@@ -116,12 +90,7 @@ export function OntologyReviewDone({
               {documentDisplayName(next.document)}
             </span>
             <span className="text-sm text-muted-foreground">
-              {[
-                `판단 대기 ${next.pending}`,
-                ...(next.shared
-                  ? [`같은 개념 ‘${next.shared}’가 나옵니다`]
-                  : []),
-              ].join(' · ')}
+              판단 대기 {next.pending}
             </span>
           </span>
           <span className={cn(buttonVariants(), 'pointer-events-none')}>

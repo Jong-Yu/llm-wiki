@@ -18,8 +18,9 @@ export type ReviewQueueItem = {
   status: ReviewQueueState;
   statusLabel: string;
   title: string;
-  detail: string;
-  evidence?: { quote: string; location: string | null };
+  detail?: string;
+  /** 목록에 덧붙이는 원문 줄 위치입니다. */
+  evidenceLocation?: string;
   reference: string;
   /** document_claim 항목의 주장 ID(검토 위젯이 대상 주장을 찾는 데 씁니다). */
   claimId?: string;
@@ -43,7 +44,6 @@ export type ReviewQueuePage = {
   totalItems: number;
   snapshotRevision: string;
   scopeComplete: boolean;
-  complete: boolean;
   truncated: boolean;
   skipped: ReviewQueueSkipped[];
   requiresRefresh: boolean;
@@ -51,5 +51,5 @@ export type ReviewQueuePage = {
   /** 할 일 묶음 조회에서 서버가 전체를 센 종류별 개수입니다(문서·글자 거르기 적용 뒤). */
   kindCounts: Record<TodoKind | 'all', number>;
   /** 이 작업 공간에서 관계 판단을 할 수 있는지입니다(없으면 할 일 맨 위에 권한 안내를 보입니다). */
-  canJudge?: boolean;
+  canJudge: boolean;
 };

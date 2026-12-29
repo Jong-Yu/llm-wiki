@@ -8,7 +8,6 @@ import type {
   LayoutNode,
   OntologyDepth,
   OntologyLayout,
-  RelationCount,
 } from './buildOntologyLayout';
 
 const cardWidth = 220;
@@ -16,61 +15,52 @@ const cardHeight = 100;
 const rowSpan = 140;
 const columnSpan = 382;
 
-/** 시작점에서 이미 읽은 끝점만 따라가며 새 자료를 자동으로 요청하지 않습니다. */
-function visibleColumns(
-  seeds: string[],
-  edges: MapEdge[],
-  depth: OntologyDepth,
-  relations: ReadonlySet<string>,
-): Map<string, number> {
-  const neighbors = new Map<
-    string,
-    { key: string; direction: number; label: string }[]
-  >();
+type Neighbors = ReadonlyMap<string, { key: string; direction: number }[]>;
+
+/** 관계마다 양쪽 끝에서 반대쪽 개념과 방향을 찾게 합니다. */
+function neighborsOf(edges: MapEdge[]): Neighbors {
+  const neighbors = new Map<string, { key: string; direction: number }[]>();
+  const add = (from: string, key: string, direction: number): void => {
+    const found = neighbors.get(from);
+    if (found) found.push({ key, direction });
+    else neighbors.set(from, [{ key, direction }]);
+  };
   for (const edge of edges) {
     if (edge.object === null) continue;
-    const outgoing = neighbors.get(edge.subject) ?? [];
-    outgoing.push({ key: edge.object, direction: 1, label: edge.label });
-    neighbors.set(edge.subject, outgoing);
-    const incoming = neighbors.get(edge.object) ?? [];
-    incoming.push({ key: edge.subject, direction: -1, label: edge.label });
-    neighbors.set(edge.object, incoming);
+    add(edge.subject, edge.object, 1);
+    add(edge.object, edge.subject, -1);
   }
-  const columns = new Map<string, number>();
-  for (const key of seeds) columns.set(key, 0);
-  let frontier = [...columns.keys()];
-  for (let step = 0; step < depth; step++) {
+  return neighbors;
+}
+
+/** 시작점에서 이미 읽은 끝점만 따라가 보이는 개념과 걸음 수를 정하며 새 자료를 요청하지 않습니다. */
+function visibleSteps(
+  seeds: string[],
+  neighbors: Neighbors,
+  depth: OntologyDepth,
+): Map<string, number> {
+  const steps = new Map<string, number>();
+  for (const key of seeds) steps.set(key, 0);
+  let frontier = [...steps.keys()];
+  for (let step = 1; step <= depth; step++) {
     const next: string[] = [];
-    for (const key of frontier) {
+    for (const key of frontier)
       for (const neighbor of neighbors.get(key) ?? []) {
-        if (relations.size > 0 && !relations.has(neighbor.label)) continue;
-        const other = neighbor.key;
-        if (columns.has(other)) continue;
-        columns.set(other, (columns.get(key) ?? 0) + neighbor.direction);
-        next.push(other);
+        if (steps.has(neighbor.key)) continue;
+        steps.set(neighbor.key, step);
+        next.push(neighbor.key);
       }
-    }
     frontier = next;
   }
-  return columns;
+  return steps;
 }
 
 /** 보이는 부분의 연결 묶음마다 중심을 하나만 정해 관련 시작점도 실제 방향대로 놓습니다. */
 function componentColumns(
   visible: ReadonlyMap<string, number>,
-  edges: MapEdge[],
+  neighbors: Neighbors,
   roots: string[],
 ): Map<string, number>[] {
-  const neighbors = new Map<string, { key: string; direction: number }[]>();
-  for (const edge of edges) {
-    if (edge.object === null) continue;
-    const outgoing = neighbors.get(edge.subject) ?? [];
-    outgoing.push({ key: edge.object, direction: 1 });
-    neighbors.set(edge.subject, outgoing);
-    const incoming = neighbors.get(edge.object) ?? [];
-    incoming.push({ key: edge.subject, direction: -1 });
-    neighbors.set(edge.object, incoming);
-  }
   const assigned = new Set<string>();
   const components: Map<string, number>[] = [];
   for (const root of [...roots, ...visible.keys()]) {
@@ -98,7 +88,6 @@ export function buildExplorationLayout(
   focus: MapConcept,
   seeds: string[],
   depth: OntologyDepth,
-  relations: ReadonlySet<string>,
 ): OntologyLayout {
   const concepts = new Map<string, MapConcept>();
   for (const concept of graph.concepts) concepts.set(concept.key, concept);
@@ -115,30 +104,19 @@ export function buildExplorationLayout(
       concepts.has(edge.subject) &&
       concepts.has(edge.object),
   );
-  const visible = visibleColumns(roots, edges, depth, relations);
-  const directNodes =
-    depth === 2 ? visibleColumns(roots, edges, 1, relations) : visible;
-  const wide = visibleColumns(roots, edges, depth, new Set());
-  const counts = new Map<string, number>();
-  for (const edge of edges)
-    if (edge.object !== null && wide.has(edge.subject) && wide.has(edge.object))
-      counts.set(edge.label, (counts.get(edge.label) ?? 0) + 1);
-  const relationCounts = [...counts].map(
-    ([label, count]: [string, number]): RelationCount => ({ label, count }),
-  );
-  relationCounts.sort(
-    (a: RelationCount, b: RelationCount): number =>
-      b.count - a.count || a.label.localeCompare(b.label),
-  );
+  const neighbors = neighborsOf(edges);
+  const visible = visibleSteps(roots, neighbors, depth);
   const drawn = edges.filter(
     (edge: MapEdge): boolean =>
       edge.object !== null &&
       visible.has(edge.subject) &&
-      visible.has(edge.object) &&
-      (relations.size === 0 || relations.has(edge.label)),
+      visible.has(edge.object),
   );
   // 여러 시작점의 표시 범위를 먼저 확정하고, 현재 초점이 속한 묶음부터 방향 열을 배정합니다.
-  const components = componentColumns(visible, drawn, [focus.key, ...roots]);
+  const components = componentColumns(visible, neighbors, [
+    focus.key,
+    ...roots,
+  ]);
   const indexes = components.flatMap(
     (columns: Map<string, number>): number[] => [...columns.values()],
   );
@@ -168,7 +146,7 @@ export function buildExplorationLayout(
           concept,
           column,
           topic: roots.includes(key),
-          far: !directNodes.has(key),
+          far: (visible.get(key) ?? 0) > 1,
           x: 50 + (column - low) * columnSpan,
           y: 90 + rowOffset + (row + (rows - keys.length) / 2) * rowSpan,
           width: cardWidth,
@@ -247,6 +225,5 @@ export function buildExplorationLayout(
     topic,
     nodes,
     edges: laidEdges,
-    relationCounts,
   };
 }

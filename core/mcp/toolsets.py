@@ -20,8 +20,6 @@ ALWAYS_TOOLS = ("access_context", GUIDANCE_TOOL)
 
 @dataclass(frozen=True)
 class Toolset:
-    name: str
-    title: str
     role: str
     economy: str
     tasks: tuple[str, ...]
@@ -32,7 +30,6 @@ class Toolset:
 
 TOOLSETS = {
     "ask": Toolset(
-        "ask", "질문·조회",
         "Answer questions and look up values from current wiki knowledge. Read-only: it cannot save, review or run jobs.",
         "Every tool round trip resends the whole conversation, so start a question with one knowledge_lookup call "
         "(tenant may be omitted) instead of access_context, search and read calls; repeat it with other wording if needed. "
@@ -45,19 +42,16 @@ TOOLSETS = {
         ("ontology_correspondence_find", "ontology_correspondence_query", "ontology_review_queue"),
         read_view="body"),
     "write": Toolset(
-        "write", "본문 작성·편집",
         "Create or edit wiki body text and compare or restore versions.",
         "Locate targets with wiki_search instead of reading many documents; read each target once with wiki_read and "
         "edit from that content and revision; inspect wiki_versions metadata before reading full past versions.",
         ("search", "edit", "versions", "restore", "diagnose")),
     "extract": Toolset(
-        "extract", "등록·추출",
         "Register originals and run, inspect or cancel analysis and ontology extraction jobs.",
         "Read extraction_rules_read once per ruleset revision and reuse it; use the frozen analysis job input instead "
         "of rereading related wiki documents; check a draft with ontology_validate_draft before submitting it.",
         ("sources", "register", "jobs", "cancel", "results", "extract", "diagnose")),
     "review": Toolset(
-        "review", "판단·관계 검토",
         "Record or undo explicitly requested reviews, expert policies, relations, correspondences and Clean Up, "
         "and inspect their impact.",
         "Work on one document's review snapshot at a time; mutation results are compact, so follow their detail_query "

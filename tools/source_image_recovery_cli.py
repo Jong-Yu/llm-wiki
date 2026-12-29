@@ -8,7 +8,7 @@ from pathlib import Path
 from core.client.analysis import read_token
 from core.client.source_image_recovery import DEFAULT_TIMEOUT, read_request, recover_images
 from core.client.transport import AnalysisClientError
-from tools.cli_io import cancellation_file
+from tools.cli_io import AI_PROVIDERS, cancellation_file
 
 
 class _Parser(argparse.ArgumentParser):
@@ -36,7 +36,7 @@ def main():
             parser.add_argument("--" + name, type=Path, required=True)
         parser.add_argument("--profile")
         parser.add_argument("--cancel-file", type=Path)
-        parser.add_argument("--ai-provider", choices=("codex", "claude"), default="codex")
+        parser.add_argument("--ai-provider", choices=AI_PROVIDERS, default="codex")
         parser.add_argument("--ai-cli")
         parser.add_argument("--ai-model")
         parser.add_argument("--ocr-language", default="kor+eng")

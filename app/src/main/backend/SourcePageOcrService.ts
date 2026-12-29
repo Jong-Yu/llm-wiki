@@ -1,5 +1,6 @@
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
+import { cliScopeArguments } from './cliScope';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import { apiFailure } from './readApi';
 import type { ApiFailure } from './readApi';
@@ -175,12 +176,7 @@ export class SourcePageOcrService {
           '-B',
           '-m',
           'tools.source_conversion_cli',
-          '--server',
-          context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-          '--tenant',
-          context.selection.tenant,
-          '--profile',
-          context.selection.profile,
+          ...cliScopeArguments(context),
           '--source-id',
           sourceRef.source_id,
           '--source-version',

@@ -78,19 +78,12 @@ class ReviewStore:
                                   machine_capture=machine_capture)
         return render._render(self, source, graph_raw, ledger, tokens, domain, viewpoint, policies=policies)
 
-    def _apply_policies(self, result, ledger, domain, viewpoint):
-        return render._apply_policies(self, result, ledger, domain, viewpoint)
-
-    def _validate_active_event(self, source, machine, event):
-        return validation._validate_active_event(self, source, machine, event)
+    def _validate_active_event(self, source, machine, event, entities=None):
+        return validation._validate_active_event(source, machine, event, entities)
 
     def query(self, document, *, domain=None, viewpoint=None):
         # 현재 검토/정책이 적용된 조회 결과를 반환한다. 실제 조립과 잠금은 render.query에 위임한다.
         return render.query(self, document, domain=domain, viewpoint=viewpoint)
-
-    def _query_locked(self, document, *, domain=None, viewpoint=None):
-        """여러 문서를 함께 확인하는 호출자가 이미 위키 쓰기 잠금을 보유한다."""
-        return render.query(self, document, domain=domain, viewpoint=viewpoint, wiki_locked=True)
 
     def _normalize(self, source, graph, collection, value):
         return validation._normalize(self, source, graph, collection, value)
@@ -121,9 +114,6 @@ class ReviewStore:
 
     def undo(self, document, *, event_id, expected_state_revision, reason, actor, before_commit=None):
         return commands.undo(self, document, event_id=event_id, expected_state_revision=expected_state_revision, reason=reason, actor=actor, before_commit=before_commit)
-
-    def _normalize_policy(self, replacement, entities, snapshot, collection, scope, event_id):
-        return policy_values._normalize_policy(self, replacement, entities, snapshot, collection, scope, event_id)
 
     def _policy_mutate(self, document, *, claim_id, event_id, expected_state_revision, replacement, entities, reason, actor, before_commit=None):
         return policy_commands._policy_mutate(

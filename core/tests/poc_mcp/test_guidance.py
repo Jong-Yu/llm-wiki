@@ -94,7 +94,7 @@ class GuidanceIntegration(ServerFixture):
     def test_guidance_requires_current_authentication_but_no_membership_or_store(self):
         server = create_tenant_server(self.policy, self.token)
         self.change_policy(lambda value: value["users"][self.user["user_id"]].update(memberships={}, default_tenant=None))
-        with patch.object(server, "_store", side_effect=AssertionError("Guidance must not access a store")):
+        with patch.object(self.policy, "authorize", side_effect=AssertionError("Guidance must not access a store")):
             self.assertTrue(asyncio.run(server.call_tool(GUIDANCE_TOOL, {"task": "edit"})).structured_content["ok"])
             self.assertTrue(asyncio.run(server.get_prompt("wiki_edit", {})).messages)
         self.change_policy(lambda value: value["users"][self.user["user_id"]].update(token_sha256="a" * 64))

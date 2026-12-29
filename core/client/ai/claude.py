@@ -16,10 +16,10 @@ import time
 from uuid import UUID
 
 from core.common.json_codec import canonical_json_bytes
-from core.runtime.client_platform import is_windows, platform_error_code
+from core.runtime.client_platform import is_windows, platform_error_code, write_new
 from core.runtime.client_process import cli_command
 from .codex import (CodexAdapter, _ENVIRONMENT as _CODEX_ENVIRONMENT, _execute, _object, _web_search_queries,
-                    _write_new, check_result, execution_record, new_directory, read_images, valid_session, write_inputs)
+                    check_result, execution_record, new_directory, read_images, valid_session, write_inputs)
 from .contracts import AIAdapterError, MAX_PROMPT_BYTES, MAX_RESULT_BYTES, MAX_SCHEMA_BYTES, raise_recorded
 
 
@@ -31,8 +31,7 @@ _ENVIRONMENT = (tuple(name for name in _CODEX_ENVIRONMENT if name != "CODEX_HOME
 # Claude Code의 system 메시지 중 격리가 깨졌음을 뜻하는 종류만 거부한다(D-143). 진행·상태·안내 메시지는
 # 답이나 도구 실행이 아니며, 도구 금지는 tool_use·tool_result·permission_denials 검사가 지킨다.
 REJECTED_SYSTEM_SUBTYPES = frozenset((
-    "hook_started", "hook_progress", "hook_response", "stop_hook_summary",
-    "task_started", "task_progress", "task_notification", "task_updated", "background_tasks_changed",
+    "stop_hook_summary", "background_tasks_changed",
     "local_command_output", "permission_denied", "elicitation_complete", "plugin_install",
     "files_persisted", "memory_recall"))
 _REJECTED_PREFIXES = ("hook_", "task_")
@@ -154,8 +153,7 @@ class _Events:
                 output_kind = None
             else:
                 raise AIAdapterError("ai_unexpected_tool_activity")
-            self.stream_blocks[index] = {"kind": output_kind, "type": block_type,
-                                         "text": text, "id": item_id}
+            self.stream_blocks[index] = {"kind": output_kind, "text": text, "id": item_id}
             if text:
                 self._emit_stream(self.stream_blocks[index], callback)
             return
@@ -247,7 +245,7 @@ class _Events:
                     elif block["type"] not in {"thinking", "redacted_thinking"}:
                         raise AIAdapterError("ai_unexpected_tool_activity")
             elif kind == "user":
-                # Only the result of the output-format carrier may be emitted back by the CLI.
+                # 구조화 출력의 결과와, 웹 검색을 허용한 호출에서 앞서 확인한 검색의 결과만 받는다.
                 for block in event["message"]["content"]:
                     if (block["type"] == "tool_result" and self.web_search
                             and block.get("tool_use_id") in self.web_tool_ids):
@@ -362,16 +360,11 @@ class ClaudeAdapter(CodexAdapter):
 
     async def run(self, *, prompt, schema, directory, output_schema=None, on_event=None, session_id=None, web_search=False,
                   question_profile=False, stream_answer=False, images=None, cache_prefix_characters=None):
-        if (not isinstance(prompt, str) or not isinstance(schema, dict)
-                or output_schema is not None and not isinstance(output_schema, dict)
-                or type(web_search) is not bool or web_search and (session_id is not None or self.persist_session)
-                or type(question_profile) is not bool
-                or type(stream_answer) is not bool
-                or stream_answer and not question_profile
-                or question_profile and (session_id is not None or self.persist_session or web_search)
-                or images is not None and (session_id is not None or web_search or question_profile)
-                or cache_prefix_characters is not None and (type(cache_prefix_characters) is not int
-                    or not 0 < cache_prefix_characters < len(prompt) or session_id is not None)):
+        self._check_options(prompt, schema, output_schema, session_id, web_search=web_search,
+            question_profile=question_profile, template_profile=False, stream_answer=stream_answer, images=images,
+            extraction_profile=False)
+        if cache_prefix_characters is not None and (type(cache_prefix_characters) is not int
+                or not 0 < cache_prefix_characters < len(prompt) or session_id is not None):
             raise AIAdapterError("ai_invalid_input")
         prompt_bytes, original_schema = prompt.encode("utf-8"), canonical_json_bytes(schema)
         effective_schema = schema if output_schema is None else output_schema
@@ -409,7 +402,7 @@ class ClaudeAdapter(CodexAdapter):
         execution_directory = getattr(self, "_session_directory", directory) if session_id else directory
         write_inputs(directory, prompt_bytes, original_schema, schema_bytes)
         if instructions is not None:
-            _write_new(directory / FILENAME, instructions)
+            write_new(directory / FILENAME, instructions)
         metadata = execution_record("claude", version, self.model, prompt=prompt_bytes,
                                     original_schema=original_schema, schema=schema_bytes, images=attached)
         if instructions is not None:
@@ -433,8 +426,8 @@ class ClaudeAdapter(CodexAdapter):
                 await self._check_question_profile(executable, env)
                 metadata["question_profile"]["feature_support_checked"] = True
                 # 질문 답변에만 추론 강도를 요청한다(D-179). 추출·대조 등 다른 호출은 바꾸지 않는다.
-                from .question_profile import question_effort
-                effort = question_effort() if getattr(self, "_question_effort_supported", False) else None
+                from .question_profile import CLAUDE_EFFORT, question_effort
+                effort = question_effort(CLAUDE_EFFORT) if getattr(self, "_question_effort_supported", False) else None
                 if effort is not None:
                     arguments.extend(["--effort", effort])
                 metadata["question_profile"]["effort"] = effort
@@ -458,13 +451,13 @@ class ClaudeAdapter(CodexAdapter):
             if len(raw) > MAX_RESULT_BYTES:
                 raise AIAdapterError("ai_output_limit")
             # Preserve the exact structured payload even when schema validation fails.
-            _write_new(directory / "result.json", raw)
-            check_result(events.result, schema, effective_schema)
+            write_new(directory / "result.json", raw)
+            check_result(events.result, schema, effective_schema, same=schema_bytes == original_schema)
             metadata.update(status="completed", output_sha256=sha256(raw).hexdigest())
             return {"value": events.result, "execution": metadata}
         except (Exception, asyncio.CancelledError) as error:
             raise_recorded(metadata, error)
         finally:
             metadata["duration_seconds"] = round(time.monotonic() - started, 3)
-            _write_new(directory / "trace.jsonl", b"".join(canonical_json_bytes(event) for event in events.trace))
-            _write_new(directory / "execution.json", canonical_json_bytes(metadata))
+            write_new(directory / "trace.jsonl", b"".join(canonical_json_bytes(event) for event in events.trace))
+            write_new(directory / "execution.json", canonical_json_bytes(metadata))

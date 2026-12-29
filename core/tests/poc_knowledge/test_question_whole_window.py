@@ -1,7 +1,6 @@
 """요청한 원문 줄 창을 단락 수가 아니라 응답 한도로만 나눠, 이어읽기용 모델 왕복을 줄인다."""
 
 from copy import deepcopy
-from hashlib import sha256
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -10,19 +9,12 @@ from core.modules.knowledge.question_evidence import (MAX_RESPONSE_BYTES, QUESTI
                                                       read_evidence, resolve_evidence_ids)
 from core.modules.personal.question_runs import QuestionRunStore
 from core.modules.personal.store import PersonalStore
-from core.tests.poc_knowledge import test_question_grounding as grounding
-from core.tests.poc_knowledge.test_question_evidence import basis_fixture
-from core.tests.poc_mcp.test_server_integration import ServerFixture
+from core.tests.poc_knowledge.question_http import QuestionHTTP
+from core.tests.poc_knowledge.test_question_evidence import basis_fixture, source_basis
 
 import unittest
 
 SHORT = "".join(f"Rule {index} applies.\n\n" for index in range(1, 41))
-
-
-def source_basis(content):
-    basis = basis_fixture()
-    basis["documents"][0].update(content=content, source_revision=sha256(content.encode()).hexdigest())
-    return basis
 
 
 def basis_id(basis):
@@ -137,24 +129,12 @@ class WholeWindowReadTests(unittest.TestCase):
                 QuestionRunStore(None, whole_window_reads=value)
 
 
-class WholeWindowRunTests(ServerFixture):
+class WholeWindowRunTests(QuestionHTTP):
     """접수 때 고정한 정책만 조회 방식을 정한다. 기존 작업과 기본 생성자는 이전 페이지를 유지한다."""
-
-    # 기존 질문 실행 검사의 HTTP 도우미만 빌리고 그 검사들은 다시 실행하지 않는다.
-    post, get, conversation, append = (grounding.QuestionGroundingHTTPTests.post, grounding.QuestionGroundingHTTPTests.get,
-                                       grounding.QuestionGroundingHTTPTests.conversation,
-                                       grounding.QuestionGroundingHTTPTests.append)
-    evidence_payload = grounding.QuestionGroundingHTTPTests.evidence_payload
-    evidence = grounding.QuestionGroundingHTTPTests.evidence
-    start = grounding.QuestionGroundingHTTPTests.start
 
     def setUp(self):
         super().setUp()
-        self.scope = self.policy.authorize(self.token, self.tenant, "read")
-        self.store = self.scope.store
         self.store.save("a.md", SHORT, expected_revision=None)
-        self.base_url = f"/api/v1/tenants/{self.tenant}"
-        self.context = {"documents": ["a.md"], "required_documents": ["a.md"], "mode": "on_demand"}
 
     def created(self, store):
         conversation, qid = self.append(self.conversation())

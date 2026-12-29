@@ -9,6 +9,9 @@ import {
 } from '@contracts/runtime.contract';
 import type { AiProvider } from '@contracts/runtime.contract';
 
+const BUNDLED_CODEX =
+  '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+
 export type PersonalAi = { provider: AiProvider; cli: string; model: string };
 
 /** 모든 개인 실행에 제공자·실행 파일을 전달하며 기본 모델은 명시 옵션에서 제외합니다. */
@@ -24,8 +27,6 @@ export function aiArguments(ai: PersonalAi): string[] {
 
 interface AiDiscoveryOptions {
   homeDirectory?: string;
-  platform?: NodeJS.Platform;
-  environment?: NodeJS.ProcessEnv;
 }
 
 /** 기본 설치 위치와 절대 PATH 항목만 읽어 찾으며 셸이나 CLI를 실행하지 않습니다. */
@@ -43,8 +44,7 @@ export async function findAiExecutables(
   limit: number = 24,
 ): Promise<string[]> {
   const result: string[] = [];
-  const platform = options.platform ?? process.platform;
-  const environment = options.environment ?? process.env;
+  const { platform, env: environment } = process;
   const homeDirectory =
     options.homeDirectory ??
     (platform === 'win32' ? environment.USERPROFILE : environment.HOME) ??
@@ -56,9 +56,7 @@ export async function findAiExecutables(
   if (provider === 'claude')
     directories.push(join(homeDirectory, '.local', 'bin'));
   if (provider === 'codex' && platform === 'darwin')
-    candidates.push(
-      '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
-    );
+    candidates.push(BUNDLED_CODEX);
   const pathKey = Object.keys(environment).find((key: string): boolean =>
     platform === 'win32' ? key.toLowerCase() === 'path' : key === 'PATH',
   );
@@ -99,12 +97,11 @@ export async function findAiExecutables(
 }
 
 /** 기본값일 때만 설치를 탐지하고 사용자가 직접 지정한 경로는 그대로 보존합니다. */
-async function claudeExecutable(
-  cli: string,
-  homeDirectory: string = homedir(),
-): Promise<string> {
+async function claudeExecutable(cli: string): Promise<string> {
   if (cli !== 'claude') return cli;
-  return (await discoverAiExecutable('claude', { homeDirectory })) || cli;
+  return (
+    (await discoverAiExecutable('claude', { homeDirectory: homedir() })) || cli
+  );
 }
 
 /** 시작 때 적용한 제공자와 해당 실행 경로만 고르고 기존 Codex 환경 별칭을 보존합니다. */
@@ -132,12 +129,10 @@ export async function personalAi(
   }[operation];
   const cli = specific || process.env.WIKI_ANALYSIS_CODEX_CLI;
   if (cli) return { provider, cli, model };
-  const bundled =
-    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
   if (process.platform === 'darwin') {
     try {
-      await access(bundled);
-      return { provider, cli: bundled, model };
+      await access(BUNDLED_CODEX);
+      return { provider, cli: BUNDLED_CODEX, model };
     } catch {
       /* 설치된 번들이 없으면 PATH에서 찾습니다. */
     }

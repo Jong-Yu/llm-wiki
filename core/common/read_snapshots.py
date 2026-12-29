@@ -20,7 +20,7 @@ _snapshots = OrderedDict()
 _guard = Lock()
 
 
-def observation(store, kind, scope, load, *, update=None, cacheable=None):
+def observation(store, kind, scope, load, *, update, cacheable=None):
     """Return an isolated observation; ``update(value, paths)`` may return None.
 
     None from update requests a full scan. Cache only metadata/thin summaries,
@@ -55,7 +55,7 @@ def observation(store, kind, scope, load, *, update=None, cacheable=None):
         if paths == [] and same_inode and same_baseline:
             increment("snapshot_hits")
             return previous[2]
-        if paths and same_inode and same_baseline and update is not None:
+        if paths and same_inode and same_baseline:
             increment("changed", len(paths))
             value = update(previous[2], paths)
     if value is None:

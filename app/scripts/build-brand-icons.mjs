@@ -14,7 +14,6 @@ const brandRoot = fileURLToPath(new URL('../design/brand/', import.meta.url));
 const svg = await readFile(join(brandRoot, 'llm-wiki-mark.svg'), 'utf8');
 const temporary = await mkdtemp(join(tmpdir(), 'wiki-brand-icons-'));
 const icoSizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-const sizes = [...icoSizes, 512, 1024];
 const frames = new Map();
 const darkFrames = new Map();
 let browser;
@@ -63,9 +62,10 @@ try {
       faviconSvg: serializer.serializeToString(root),
     };
   }, svg);
-  for (const [source, images] of [
-    [svg, frames],
-    [darkSvg, darkFrames],
+  // 어두운 아이콘은 ICNS를 만들지 않아 512px가 필요 없습니다.
+  for (const [source, images, sizes] of [
+    [svg, frames, [...icoSizes, 512, 1024]],
+    [darkSvg, darkFrames, [...icoSizes, 1024]],
   ]) {
     for (const size of sizes) {
       const png = await page.evaluate(

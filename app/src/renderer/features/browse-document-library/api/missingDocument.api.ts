@@ -40,14 +40,14 @@ export function nameSimilarity(left: string, right: string): number {
   const a = bigrams(left);
   const b = bigrams(right);
   if (a.length === 0 || b.length === 0) return 0;
-  const pool = [...b];
+  const pool = new Map<string, number>();
+  for (const gram of b) pool.set(gram, (pool.get(gram) ?? 0) + 1);
   let shared = 0;
   for (const gram of a) {
-    const found = pool.indexOf(gram);
-    if (found >= 0) {
-      shared += 1;
-      pool.splice(found, 1);
-    }
+    const left = pool.get(gram) ?? 0;
+    if (left === 0) continue;
+    shared += 1;
+    pool.set(gram, left - 1);
   }
   return (2 * shared) / (a.length + b.length);
 }

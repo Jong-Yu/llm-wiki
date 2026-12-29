@@ -1,14 +1,14 @@
 import { pickScope } from '@contracts/access.contract';
-import { sameAccess, sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { DocumentContent } from '@contracts/documents.contract';
 import type { ProposalRecovery } from '@contracts/analysisProposals.contract';
 import type { ProposalExecutionDetail } from '@contracts/proposalExecution.contract';
-import type { WorkspaceScope } from '@contracts/workspace.contract';
 import { analysisProposalsGateway } from '@renderer/platform/analysisProposals';
 import { connectionGateway } from '@renderer/platform/connection';
 import { knowledgeGateway } from '@renderer/platform/knowledge';
 import { proposalExecutionGateway } from '@renderer/platform/proposalExecution';
+import { matchesContentScope } from './documentContent.api';
 
 const identifier = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
@@ -46,23 +46,10 @@ type DocumentExtractionResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: DocumentExtractionFailure };
 
-/** 본문을 읽은 주체·공간·관점을 재추출 요청의 고정 비교값으로 사용합니다. */
-function expectedScope(current: DocumentContent): WorkspaceScope {
-  return pickScope(current.access);
-}
-
 /** 진행 중 범위 변경을 숨기지 않고 이전 문서의 결과 노출을 막습니다. */
 async function matchesScope(current: DocumentContent): Promise<boolean> {
   const result = await connectionGateway.getState();
-  if (!result.ok || result.data.status !== 'connected') return false;
-  const state = result.data;
-  return (
-    state.connectionId === current.connectionId &&
-    state.userId === current.access.userId &&
-    sameAccessRevision(state, current.access) &&
-    state.selection?.tenant === current.access.tenant &&
-    state.selection.profile === current.access.profileId
-  );
+  return result.ok && matchesContentScope(result.data, current);
 }
 
 /** 실패에도 요청 식별자를 유지해 사용자 재조회가 새 실행이 되지 않게 합니다. */
@@ -163,7 +150,7 @@ export async function prepareDocumentExtraction(
     submitted = true;
     const result = await analysisProposalsGateway.execute({
       connectionId: current.connectionId,
-      expectedScope: expectedScope(current),
+      expectedScope: pickScope(current.access),
       operation: 'prepare',
       input: {
         request_id: requestId,
@@ -218,7 +205,7 @@ export async function readPreparedDocumentExtraction(
       return failure('scope_changed', '연결과 작업 공간을 다시 확인해 주세요.');
     const result = await analysisProposalsGateway.execute({
       connectionId: current.connectionId,
-      expectedScope: expectedScope(current),
+      expectedScope: pickScope(current.access),
       operation: 'read',
       input: { proposal_id: proposalId },
     });
@@ -263,7 +250,7 @@ export async function startDocumentExtraction(
     submitted = true;
     const result = await proposalExecutionGateway.start({
       connectionId: current.connectionId,
-      expectedScope: expectedScope(current),
+      expectedScope: pickScope(current.access),
       proposalId: prepared.proposalId,
       requestId,
       expectedStateRevision: prepared.stateRevision,
@@ -325,7 +312,7 @@ export async function readDocumentExtraction(
       );
     const result = await proposalExecutionGateway.read({
       connectionId: current.connectionId,
-      expectedScope: expectedScope(current),
+      expectedScope: pickScope(current.access),
       proposalId,
       executionId,
     });

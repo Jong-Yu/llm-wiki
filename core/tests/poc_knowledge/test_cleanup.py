@@ -208,7 +208,7 @@ class CleanupTests(KnowledgeFixture, unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.apply(preview, item_ids=items)
             self.assertEqual(self.tree(), before)
-        with patch("core.modules.reviews.ledger.os.replace", side_effect=OSError("simulated publication failure")):
+        with patch("core.modules.documents.store.os.replace", side_effect=OSError("simulated publication failure")):
             with self.assertRaises(OSError):
                 self.apply(preview)
         self.assertEqual(self.tree(), before)
@@ -333,7 +333,7 @@ class CleanupTests(KnowledgeFixture, unittest.TestCase):
             if path.name.startswith(".wiki-"):
                 raise OSError("simulation staging cleanup failure")
             return unlink(path, *args, **kwargs)
-        with patch("core.modules.reviews.ledger.os.replace", side_effect=OSError("simulation publication failure")), patch.object(Path, "unlink", fail_temp):
+        with patch("core.modules.documents.store.os.replace", side_effect=OSError("simulation publication failure")), patch.object(Path, "unlink", fail_temp):
             with self.assertRaises(OSError) as failed:
                 self.apply()
         self.assertIn("publication failure", str(failed.exception))

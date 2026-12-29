@@ -48,7 +48,8 @@ const requestSchema = z.object({
     kind: z.enum(['all', 'relation', 'content', 'extract']),
     document: z.string().nullable(),
     text: z.string(),
-    limit: z.literal(20),
+    // 배지는 전체 수만 쓰므로 한 건만 요청합니다.
+    limit: z.union([z.literal(1), z.literal(20)]),
   }),
 });
 
@@ -233,13 +234,12 @@ async function queue(value: unknown): Promise<unknown> {
     !partial && !empty && selected.length > 3 && request.input.cursor === null
       ? 'page-two'
       : null;
-  const items = empty
-    ? []
-    : partial
-      ? selected
-      : request.input.cursor
-        ? selected.slice(3)
-        : selected.slice(0, 3);
+  const page = partial
+    ? selected
+    : request.input.cursor
+      ? selected.slice(3)
+      : selected.slice(0, 3);
+  const items = empty ? [] : page.slice(0, request.input.limit);
   const count = (kind: TodoResponseItem['todo_kind']): number =>
     empty
       ? 0

@@ -3,6 +3,8 @@
 import json
 import os
 
+from core.client.question_evidence import append_evidence, evidence_query
+
 
 KEPT_BYTES = 72 * 1024
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["evidence_ids"], "properties": {
@@ -43,11 +45,6 @@ def scan_limit(handoff):
     return 0 if "template_ref" in handoff else handoff.get("output", {}).get("max_pinned_scans", 0)
 
 
-def _query(offset):
-    return {"action": "pinned_scan", "query": "", "material_id": None, "start_line": 1, "line_count": 60, "offset": offset,
-            "limit": 20, "start_character": 0, "character_count": 4000}
-
-
 def _prompt(handoff, titles, part, items):
     dialogue = [{"role": turn.get("role"), "content": turn.get("content", "")[:2000]}
                 for turn in (handoff.get("conversation_context") or {}).get("turns", [])[-6:]]
@@ -57,7 +54,7 @@ def _prompt(handoff, titles, part, items):
                                "part": part, "passages": passages}, ensure_ascii=False, separators=(",", ":"))
 
 
-async def read_parts(owner, adapter, handoff, registry, reads, append, count, room):
+async def read_parts(owner, adapter, handoff, registry, reads, count, room):
     """묶음마다 고른 구절을 room 바이트 안에서 한 번의 조회 결과처럼 reads에 더하고, 훑은 범위를 돌려준다."""
     from core.client.question import QuestionClientError
 
@@ -66,15 +63,16 @@ async def read_parts(owner, adapter, handoff, registry, reads, append, count, ro
     kept, omitted, partial, used, offset, parts = [], [], [], 0, 0, 0
     while offset is not None and offset < len(documents) and parts < scan_limit(handoff):
         owner.check_cancel()
+        query = evidence_query("pinned_scan", offset=offset, limit=20)
         try:
-            response = await owner.query_evidence(_query(offset))
+            response = await owner.query_evidence(query)
         except QuestionClientError as error:
             # 훑기를 모르는 이전 서버로 되돌아간 경우다. AI가 직접 찾아 답한다. 권한·연결 문제는 그대로 멈춘다.
             if error.status != 422:
                 raise
             break
         found, taken = {}, []
-        append(_query(offset), response, found, taken)
+        append_evidence(query, response, found, taken)
         owner.emit("phase", phase="evidence_read", saved=False, evidence_reads=len(reads))
         partial += response["documents_partly_read"]
         chosen = set()

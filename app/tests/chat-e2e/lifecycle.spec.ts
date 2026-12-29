@@ -138,13 +138,10 @@ test.describe('진행 중 상태·취소·복원', () => {
   }
 
   test('실시간 본문이 늘어나고 저장된 최종 답변으로 교체된다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '센서 경고를 설명해 줘 #실시간');
     const chat = conversation(page);
     const streaming = chat.locator('[data-chat-streaming]');
@@ -189,12 +186,9 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('실시간 생성 중 중단하면 부분 본문을 구분하고 다음 질문에 섞지 않는다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '일부 생성 후 멈추기 #스트림중단');
     const chat = conversation(page);
     await expect(
@@ -224,13 +218,10 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('AI 작업 설명을 순서대로 보여주고 최종 답변으로 전환한다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '센서 경고 조건을 정리해 줘 #작업설명');
     const chat = conversation(page);
     const first = chat.getByText(
@@ -266,13 +257,10 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('응답 대기 중 상태 표시와 중복 전송 방지', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '지연 확인 #지연');
     const progress = conversation(page).locator('[data-chat-progress]');
     await expect(progress).toBeVisible();
@@ -302,12 +290,9 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('응답 중단: 화면이 대기 상태를 벗어나고 AI 프로세스가 남지 않는다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '오래 걸리는 질문 #설명중단');
     const stop = page.getByRole('button', { name: '응답 중단' });
     await expect(stop).toBeVisible();
@@ -343,11 +328,8 @@ test.describe('진행 중 상태·취소·복원', () => {
 
   // 답변에 시간 제한이 없으므로(D-238) 앱이 끝나거나 AI가 죽으면 실행이 남지 않아야 합니다.
   test('AI 실행이 갑자기 꺼지면 기다리지 않고 바로 알린다', async ({
-    launch,
-    openChat,
+    chatPage: page,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '도중에 꺼질 질문 #무응답');
     await expect
       .poll((): number => lingeringFakeAi(ANSWERING), { timeout: 20_000 })
@@ -358,12 +340,9 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('답변을 기다리다 앱을 종료하면 확인을 받고 AI 실행을 끝낸다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     app,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '종료할 때 실행 중인 질문 #무응답');
     await expect
       .poll((): number => lingeringFakeAi(ANSWERING), { timeout: 20_000 })
@@ -380,12 +359,9 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('앱이 강제로 꺼져도 AI 실행이 계속 남지 않는다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     app,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '앱이 죽는 질문 #무응답');
     await expect
       .poll((): number => lingeringFakeAi(ANSWERING), { timeout: 20_000 })
@@ -398,12 +374,9 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('응답 중단 뒤 새 질문을 보내면 정상 답변을 받는다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '중단할 질문 #느림');
     await page.getByRole('button', { name: '응답 중단' }).click();
     await expect(page.getByRole('button', { name: '응답 중단' })).toBeHidden({
@@ -417,12 +390,9 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('답변 대기 중 다른 화면에 갔다 돌아와도 답변이 도착한다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '이동 확인 #지연');
     await expect(page.getByRole('button', { name: '응답 중단' })).toBeVisible();
     await page.getByRole('link', { name: '문서', exact: true }).click();
@@ -437,13 +407,10 @@ test.describe('진행 중 상태·취소·복원', () => {
   });
 
   test('후속 질문은 같은 대화에 이어지고 이전 내용이 유지된다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '첫 질문 #정상');
     await answered(page);
     await ask(page, '이어서 질문 #정상');

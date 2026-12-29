@@ -7,7 +7,7 @@ import type {
 } from '@contracts/proposalExecution.contract';
 import { sameSentenceTarget } from '@contracts/analysisProposals.contract';
 import type { ProposalScope } from '../api/analysisProposal.api';
-import { proposalExpectedScope } from '../api/analysisProposal.api';
+import { pickScope } from '@contracts/access.contract';
 import type { ProposalRecord } from './analysisProposal.schema';
 import { z } from 'zod';
 import {
@@ -255,7 +255,7 @@ export class ProposalExecutionSession {
     if (this.#state.busy || this.#state.request) return;
     const request: ProposalExecutionStart = {
       connectionId: this.scope.connectionId,
-      expectedScope: proposalExpectedScope(this.scope),
+      expectedScope: pickScope(this.scope),
       proposalId: record.proposal_id,
       requestId: crypto.randomUUID().replaceAll('-', ''),
       expectedStateRevision: record.state_revision,
@@ -320,7 +320,7 @@ export class ProposalExecutionSession {
       this.#accept(
         await this.gateway[operation]({
           connectionId: this.scope.connectionId,
-          expectedScope: proposalExpectedScope(this.scope),
+          expectedScope: pickScope(this.scope),
           proposalId: request.proposalId,
           executionId: this.#state.executionId ?? request.requestId,
         }),

@@ -1,10 +1,6 @@
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import { candidateRefSchema } from './analysisProposal.schema';
-import type {
-  ProposalClaim,
-  ProposalRecord,
-  ProposalValidation,
-} from './analysisProposal.schema';
+import type { ProposalClaim, ProposalRecord } from './analysisProposal.schema';
 
 export type ProposalRelations = {
   added: ProposalClaim[];
@@ -12,17 +8,21 @@ export type ProposalRelations = {
   same: ProposalClaim[];
   undecidedIds: string[];
   decisionLabels: Map<string, string | null>;
+  /** 사라진 관계 ID별 마지막 판단입니다. */
+  latestDecisions: ReadonlyMap<unknown, KnowledgeValue>;
 };
 /** 서버의 비교 구분과 최신 판단을 한 번 집계해 건수·행·반영 조건에서 공유합니다. */
 export function proposalRelations(
   record: ProposalRecord | null,
 ): ProposalRelations {
+  const latestDecisions = new Map<unknown, KnowledgeValue>();
   const result: ProposalRelations = {
     added: [],
     removed: record?.missing_claims ?? [],
     same: [],
     undecidedIds: [],
     decisionLabels: new Map(),
+    latestDecisions,
   };
   if (!record) return result;
   const previousIds = new Set(
@@ -38,7 +38,6 @@ export function proposalRelations(
   const resolved = new Set<string>();
   for (const binding of record.resolution_bindings ?? [])
     if (proposed.has(binding.new_claim_id)) resolved.add(binding.decision_id);
-  const latestDecisions = new Map<unknown, KnowledgeValue>();
   for (const decision of record.decisions)
     latestDecisions.set(decision.old_claim_id, decision);
   for (const claim of result.removed) {
@@ -69,19 +68,4 @@ export function proposalRelations(
     result.decisionLabels.set(claim.claim_id, label);
   }
   return result;
-}
-
-/** 현재 후보와 정확히 같은 서버 검사가 통과일 때만 참입니다. */
-export function automaticCheckPassed(
-  record: ProposalRecord,
-  validation: ProposalValidation | null,
-): boolean {
-  return (
-    !!validation &&
-    validation.automatic === 'passed' &&
-    validation.proposal_id === record.proposal_id &&
-    validation.state_revision === record.state_revision &&
-    validation.candidate_ref.candidate_revision ===
-      record.candidate_ref?.candidate_revision
-  );
 }

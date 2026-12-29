@@ -1,5 +1,6 @@
 """검증된 파일 descriptor를 별도 프로세스에서 한 페이지 PNG로 변환한다."""
 
+from contextlib import contextmanager
 import io
 import math
 import subprocess
@@ -18,49 +19,45 @@ class PreviewError(Exception):
         super().__init__(code)
 
 
-def render_page(stream, page):
-    """동시 PDFium 호출과 서버 메모리 누적을 피하고 종료 시간을 제한한다."""
+@contextmanager
+def _worker_result(stream, argument):
+    """동시 PDFium 호출과 서버 메모리 누적을 피하고 종료 시간을 제한한다. 결과 검사가 끝날 때까지 자리를 지킨다."""
     if not _capacity.acquire(blocking=False):
         raise PreviewError("source_preview_busy", 503)
     try:
         try:
-            result = subprocess.run([sys.executable, "-m", __name__, str(page)],
+            result = subprocess.run([sys.executable, "-m", __name__, argument],
                 stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 timeout=TIMEOUT_SECONDS, check=False)
         except subprocess.TimeoutExpired:
             raise PreviewError("source_preview_timeout", 503) from None
-        if result.returncode == 3:
-            raise PreviewError("source_page_not_found", 404)
         if result.returncode == 4:
             raise PreviewError("source_preview_unavailable", 503)
-        if (result.returncode != 0 or not result.stdout.startswith(b"\x89PNG\r\n\x1a\n")
-                or len(result.stdout) > MAX_PNG_BYTES):
-            raise PreviewError("source_preview_failed")
-        return result.stdout
+        yield result
     finally:
         _capacity.release()
 
 
+def render_page(stream, page):
+    """선택한 쪽 하나를 PNG로 만든다."""
+    with _worker_result(stream, str(page)) as result:
+        if result.returncode == 3:
+            raise PreviewError("source_page_not_found", 404)
+        if (result.returncode != 0 or not result.stdout.startswith(b"\x89PNG\r\n\x1a\n")
+                or len(result.stdout) > MAX_PNG_BYTES):
+            raise PreviewError("source_preview_failed")
+        return result.stdout
+
+
 def count_pages(stream):
     """동일한 고정 파일과 제한된 PDF 프로세스에서 전체 원본 페이지 수만 읽는다."""
-    if not _capacity.acquire(blocking=False):
-        raise PreviewError('source_preview_busy', 503)
-    try:
-        try:
-            result = subprocess.run([sys.executable, '-m', __name__, 'count'], stdin=stream,
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT_SECONDS, check=False)
-        except subprocess.TimeoutExpired:
-            raise PreviewError('source_preview_timeout', 503) from None
-        if result.returncode == 4:
-            raise PreviewError('source_preview_unavailable', 503)
+    with _worker_result(stream, "count") as result:
         if result.returncode != 0 or not result.stdout.isdigit() or len(result.stdout) > 7:
             raise PreviewError('source_preview_failed')
         count = int(result.stdout)
         if not 0 <= count <= 1000000:
             raise PreviewError('source_preview_failed')
         return count
-    finally:
-        _capacity.release()
 
 
 def _worker(page):

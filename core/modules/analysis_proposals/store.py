@@ -71,17 +71,21 @@ class ProposalStore:
         basis = json.loads(parts["basis.json"])
         if manifest["actor"] != basis["actor"]:
             raise limits.InputCorruptError("Proposal actor basis is inconsistent")
-        return path, manifest, basis, files.digest(text.encode())
+        return path, manifest, basis, files.digest(text.encode()), parts
 
     def _load(self, proposal_id):
         """검사한 불변 입력에 연결된 가변 상태를 읽는다. 손상된 상태는 초기화하지 않는다."""
-        path, manifest, basis, input_revision = self._load_input(proposal_id)
+        path, manifest, basis, input_revision, _ = self._load_input(proposal_id)
+        return path, manifest, basis, self._load_state(path, input_revision)
+
+    def _load_state(self, path, input_revision):
+        """방금 검사한 불변 입력에 연결된 상태인지 확인한다."""
         state = source_files.read_json(self.store, path / "state.json")
-        if (state.get("proposal_id") != proposal_id or state.get("input_revision") != input_revision
+        if (state.get("proposal_id") != path.name or state.get("input_revision") != input_revision
                 or type(state.get("events")) is not list or type(state.get("requests")) is not dict
                 or len(state["events"]) > MAX_EVENTS or len(state["requests"]) > MAX_EVENTS):
             raise limits.InputCorruptError("Proposal state is inconsistent")
-        return path, manifest, basis, state
+        return state
 
     def _finish_preparation(self, path, manifest, basis, input_revision, request_id, payload_hash,
                             submission, before_commit, *, replayed=False):
@@ -322,7 +326,7 @@ class ProposalStore:
         path = self._path(proposal_id)
         with source_files.coordination(self.store, create=True):
             if path.exists():
-                path, manifest, basis, input_revision = self._load_input(proposal_id)
+                path, manifest, basis, input_revision, _ = self._load_input(proposal_id)
                 if manifest["payload_hash"] != canonical_json_hash(payload):
                     raise limits.InputConflictError("proposal_request_conflict")
                 try:
@@ -363,8 +367,8 @@ class ProposalStore:
 
     def _view(self, proposal_id, *, replayed=False):
         """당시 입력과 초안·적용/검토 상태를 구분해 반환한다."""
-        path, manifest, basis, state = self._load(proposal_id)
-        _, _, frozen_parts = files.load(self.store, path / "input", expected_revision=state["input_revision"], maximum=MAX_CAPTURE_BYTES)
+        path, _, basis, input_revision, frozen_parts = self._load_input(proposal_id)
+        state = self._load_state(path, input_revision)
         graph, candidate_manifest, submission = None, None, None
         if state["candidate"] is not None:
             candidate_manifest, submission, graph = self._read_candidate(path, state["candidate"])
@@ -437,9 +441,8 @@ class ProposalStore:
                 return True
         return False
 
-    def _basis_and_state(self, proposal_id, expected_state_revision, *, new_decision_ids=(), linking=None):
-        """수정 시점의 초안 상태와 원문 기준을 함께 검사한다."""
-        path, manifest, basis, state = self._load(proposal_id)
+    def _check_editable(self, path, basis, state, expected_state_revision, *, new_decision_ids=(), linking=None):
+        """같은 조정 잠금에서 방금 읽은 초안 상태와 원문 기준이 수정해도 되는 판본인지 검사한다."""
         request_id, fingerprint = linking or (None, None)
         names = self._candidate_names(path, state, request_id)
         retry = request_id in names
@@ -452,7 +455,34 @@ class ProposalStore:
             raise limits.InputConflictError("proposal_state_changed")
         self._check_decision_ids(state, new_decision_ids)
         self._current(basis)
-        return path, manifest, basis, state
+
+    @staticmethod
+    def _resolutions(state, resolves_decision_ids, resolution_bindings):
+        """다시 추출한 판단마다 대응할 새 주장을 정한다. 명시하지 않으면 예전 주장과 같은 ID로 본다."""
+        decisions = {item["decision_id"]: item for item in state["decisions"]}
+        bindings = {item["decision_id"]: item for item in resolution_bindings}
+        if len(bindings) != len(resolution_bindings):
+            raise ValueError("Resolution decisions must be unique")
+        identifiers = sorted(set(resolves_decision_ids) | set(bindings))
+        if any(key not in decisions or decisions[key]["action"] != "reextract" for key in identifiers):
+            raise ValueError("Only existing re-extraction decisions can be resolved")
+        for key in resolves_decision_ids:
+            if key not in bindings:
+                bindings[key] = {"decision_id": key, "new_claim_id": decisions[key]["old_claim_id"],
+                                 "reason": "explicit_same_id_resolution"}
+        return identifiers, list(bindings.values())
+
+    def _missing_decision(self, basis, state, old, present, *, decision_id, action, reason, evidence, checked_whole):
+        """실제로 사라진 관계 하나의 판단 기록을 만든다. 문장 재추출의 기록은 실행 쪽에서 문장 위치와 함께 만든다."""
+        if old is None or old["claim_id"] in present:
+            raise ValueError("Select an actually missing prior claim")
+        source = self._target(basis)["source"]
+        if evidence and evidence not in source["content"]:
+            raise ValueError("Evidence must be a literal quote from the fixed current source")
+        return {"decision_id": decision_id, "old_claim_id": old["claim_id"], "old_claim": old,
+            "action": action, "reason": reason, "evidence": evidence, "checked_whole": checked_whole,
+            "source_revision": source["revision"], "actor": self.actor, "recorded_at": now(),
+            "candidate_ref": deepcopy(state["candidate"]), "new_claim_id": None, "scope": "this_proposal_only"}
 
     @staticmethod
     def _is_replay(state, request_id, payload_hash):
@@ -474,25 +504,14 @@ class ProposalStore:
             path, _, basis, state = self._load(proposal_id)
             if self._is_replay(state, request_id, payload_hash):
                 return self._view(proposal_id, replayed=True)
-            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision,
-                                                         linking=(request_id, payload_hash))
-            decisions = {item["decision_id"]: item for item in state["decisions"]}
-            bindings = {item["decision_id"]: item for item in (resolution_bindings or [])}
-            if len(bindings) != len(resolution_bindings or []):
-                raise ValueError("Resolution decisions must be unique")
-            resolution_ids = set(resolves_decision_ids) | set(bindings)
-            if any(identifier not in decisions or decisions[identifier]["action"] != "reextract" for identifier in resolution_ids):
-                raise ValueError("Only existing re-extraction decisions can be resolved")
+            self._check_editable(path, basis, state, expected_state_revision, linking=(request_id, payload_hash))
+            resolution_ids, bindings = self._resolutions(state, resolves_decision_ids, resolution_bindings or [])
             candidate_claims = {item["claim_id"] for item in claims(self._normalize(basis, submission))}
-            for identifier in resolves_decision_ids:
-                if identifier not in bindings:
-                    bindings[identifier] = {"decision_id": identifier, "new_claim_id": decisions[identifier]["old_claim_id"],
-                        "reason": "explicit_same_id_resolution"}
-            if any(item["new_claim_id"] not in candidate_claims for item in bindings.values()):
+            if any(item["new_claim_id"] not in candidate_claims for item in bindings):
                 raise ValueError("Bind each resolution to a real claim in this full candidate")
             before_commit()
-            state["candidate"] = self._candidate(path, basis, request_id, submission, sorted(resolution_ids),
-                state, payload_hash, "whole_graph_submission", list(bindings.values()))
+            state["candidate"] = self._candidate(path, basis, request_id, submission, resolution_ids,
+                state, payload_hash, "whole_graph_submission", bindings)
             state["requests"][request_id] = payload_hash
             self._event(state, "whole_graph_submitted", request_id=request_id, candidate_ref=state["candidate"])
             self._write(path, state)
@@ -523,7 +542,7 @@ class ProposalStore:
                 if state["applications"][request_id]["payload_hash"] != payload_hash:
                     raise limits.InputConflictError("proposal_request_conflict")
                 return self._receipt(path, state, request_id, replayed=True)
-            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision)
+            self._check_editable(path, basis, state, expected_state_revision)
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
             manifest, submission, graph = self._read_candidate(path, state["candidate"])
@@ -648,23 +667,17 @@ class ProposalStore:
             path, _, basis, state = self._load(proposal_id)
             if self._is_replay(state, request_id, fingerprint):
                 return self._view(proposal_id, replayed=True)
-            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision,
+            self._check_editable(path, basis, state, expected_state_revision,
                 new_decision_ids=[request_id], linking=(request_id, fingerprint) if action == "keep" else None)
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
             manifest, submission, normalized = self._read_candidate(path, state["candidate"])
             old = next((claim for claim in basis["previous"]["claims"] if claim["claim_id"] == old_claim_id), None)
-            if old is None or old_claim_id in {item["claim_id"] for item in claims(normalized)}:
-                raise ValueError("Select an actually missing prior claim")
-            text = self._target(basis)["source"]["content"]
-            if evidence and evidence not in text:
-                raise ValueError("Evidence must be a literal quote from the fixed current source")
+            present = {item["claim_id"] for item in claims(normalized)}
+            decision = self._missing_decision(basis, state, old, present, decision_id=request_id, action=action,
+                reason=reason, evidence=evidence, checked_whole=checked_whole)
             if action == "exclude" and (not checked_whole or replacement is not None):
                 raise ValueError("Exclusion requires whole-source confirmation and no fabricated replacement")
-            decision = {"decision_id": request_id, "old_claim_id": old_claim_id, "old_claim": old,
-                "action": action, "reason": reason, "evidence": evidence, "checked_whole": checked_whole,
-                "source_revision": self._target(basis)["source"]["revision"], "actor": self.actor, "recorded_at": now(),
-                "candidate_ref": deepcopy(state["candidate"]), "new_claim_id": None, "scope": "this_proposal_only"}
             before_commit()
             if action == "keep":
                 if replacement is None or not evidence or replacement.get("evidence") != evidence:
@@ -672,7 +685,7 @@ class ProposalStore:
                 whole = deepcopy(submission)
                 whole[old["collection"]].append(replacement)
                 graph = self._normalize(basis, whole)
-                recovered = [item for item in claims(graph) if item["claim_id"] not in {c["claim_id"] for c in claims(normalized)}]
+                recovered = [item for item in claims(graph) if item["claim_id"] not in present]
                 if len(recovered) != 1:
                     raise ValueError("Recovery must identify one new full claim")
                 # 한 항목을 복구해도 앞서 다른 문장에서 명시한 대응은 그대로 유지한다.
@@ -715,25 +728,15 @@ class ProposalStore:
             path, _, basis, state = self._load(proposal_id)
             if self._is_replay(state, request_id, fingerprint):
                 return self._view(proposal_id, replayed=True)
-            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision, new_decision_ids=ids)
+            self._check_editable(path, basis, state, expected_state_revision, new_decision_ids=ids)
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
             _, _, normalized = self._read_candidate(path, state["candidate"])
             current = {item["claim_id"] for item in claims(normalized)}
             previous = {claim["claim_id"]: claim for claim in basis["previous"]["claims"]}
-            text = self._target(basis)["source"]["content"]
-            decisions = []
-            for item in items:
-                old = previous.get(item["old_claim_id"])
-                if old is None or item["old_claim_id"] in current:
-                    raise ValueError("Select an actually missing prior claim")
-                if item["evidence"] and item["evidence"] not in text:
-                    raise ValueError("Evidence must be a literal quote from the fixed current source")
-                decisions.append({"decision_id": item["decision_id"], "old_claim_id": item["old_claim_id"],
-                    "old_claim": old, "action": action, "reason": reason, "evidence": item["evidence"],
-                    "checked_whole": checked_whole, "source_revision": self._target(basis)["source"]["revision"],
-                    "actor": self.actor, "recorded_at": now(), "candidate_ref": deepcopy(state["candidate"]),
-                    "new_claim_id": None, "scope": "this_proposal_only"})
+            decisions = [self._missing_decision(basis, state, previous.get(item["old_claim_id"]), current,
+                decision_id=item["decision_id"], action=action, reason=reason, evidence=item["evidence"],
+                checked_whole=checked_whole) for item in items]
             before_commit()
             state["decisions"].extend(decisions)
             # 한 원자 요청은 사건 하나를 차지한다. 관계별 판단·근거는 위 원장과 ID로 연결한다.
@@ -760,7 +763,7 @@ class ProposalStore:
                 raise limits.InputConflictError("proposal_state_changed")
             self._check_decision_ids(state)
             self._candidate_names(path, state)
-            applied = [self._receipt(path, state, key) for key in state["applications"]]
+            applied = [self._application(path, state, key) for key in state["applications"]]
             applied = [item for item in applied if item["saved"] is True and item["candidate_ref"] == state["candidate"]]
             if not applied:
                 raise ValueError("Apply and confirm this complete candidate before completing review")

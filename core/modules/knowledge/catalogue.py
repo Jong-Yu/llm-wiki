@@ -56,6 +56,15 @@ def _lineages(store, records, scope_hash, skipped):
     return values
 
 
+def documents_of_source(store, source_id):
+    """이 원본에서 만든 현재 문서들. 판본은 가리지 않는다."""
+    with store._write_lock():
+        records, skipped, _, _ = _scan(store)
+        scope = sha256(b"documents-of-source").hexdigest()
+        return sorted(document for document, source in _lineages(store, records, scope, list(skipped)).items()
+                      if source and source["id"] == source_id)
+
+
 def _source_documents(store, catalogs, records, scope_hash, skipped):
     """현재 원본 판본과 정확히 일치한 Wiki만 묶는다. 이전 판본 결과는 독립 행이다."""
     current = {(catalog["source_id"], catalog["item"]["source_version"]): catalog["source_id"]

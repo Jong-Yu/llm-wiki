@@ -1,17 +1,12 @@
-import {
-  pickScope,
-  selectedMembership,
-  sessionScope,
-} from '@contracts/access.contract';
+import { pickScope } from '@contracts/access.contract';
 import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
-import type { ConnectionResult } from '@contracts/connection.contract';
-import type { DocumentKnowledge } from '@contracts/knowledge.contract';
-import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import type {
-  WorkspaceRequest,
-  WorkspaceScope,
-} from '@contracts/workspace.contract';
+  DocumentKnowledge,
+  KnowledgeClaim,
+  KnowledgeValue,
+} from '@contracts/knowledge.contract';
+import type { WorkspaceRequest } from '@contracts/workspace.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { documentsGateway } from '@renderer/platform/documents';
 import { knowledgeGateway } from '@renderer/platform/knowledge';
@@ -21,121 +16,28 @@ import type {
   CorrectionBasis,
   CorrectionReceipt,
   MapAssertion,
-  OntologyFailure,
   OntologyOutcome,
   OntologyScope,
   OntologySnapshot,
 } from '../model/ontologyMap.types';
 import { reviewAssertion } from '../model/reviewTargets';
+import { failure, readScope, sameScope } from './ontologyScope.api';
 
-/** 사용자·공간·관점 기준만 보내며 연결 ID와 UI 권한 목록은 보내지 않습니다. */
-export function workspaceScopeForOntology(
+async function readGraph(
   scope: OntologyScope,
-): WorkspaceScope {
-  return pickScope(scope);
-}
-
-/** 연결에서 실제 허용된 공간·관점만 추려 요청 기준으로 고정합니다. */
-function readScope(result: ConnectionResult): OntologyScope | null {
+  document: string,
+): Promise<OntologyOutcome<DocumentKnowledge>> {
+  const result = await knowledgeGateway.read({
+    connectionId: scope.connectionId,
+    document,
+  });
   if (
-    !result.ok ||
-    result.data.status !== 'connected' ||
-    !result.data.selection
+    result.ok &&
+    (result.data.document !== document ||
+      !sameAccess(scope, result.data.access))
   )
-    return null;
-  const current = result.data;
-  const selection = current.selection;
-  if (!selection) return null;
-  const membership = selectedMembership(
-    current.workspaces,
-    selection,
-  )?.workspace;
-  if (!membership?.permissions.includes('read')) return null;
-  return {
-    connectionId: current.connectionId,
-    displayName: current.displayName,
-    ...sessionScope(current, selection),
-    permissions: membership.permissions,
-  };
-}
-
-/** 전역 검색도 기존 지도와 같은 연결·권한 기준을 고정합니다. */
-export async function readOntologyScope(): Promise<
-  OntologyOutcome<OntologyScope>
-> {
-  try {
-    const scope = readScope(await connectionGateway.getState());
-    return scope
-      ? { ok: true, data: scope }
-      : failure(
-          'selection_required',
-          '연결 화면에서 작업 공간을 선택해 주세요.',
-        );
-  } catch {
-    return failure(
-      'bridge_unavailable',
-      '현재 연결 범위를 확인하지 못했습니다.',
-    );
-  }
-}
-
-/** 연결 ID 외에 사용자·정책·관점 변경도 다른 조회 범위로 취급합니다. */
-export function sameScope(
-  left: OntologyScope,
-  right: OntologyScope | null,
-): boolean {
-  return (
-    !!right &&
-    left.connectionId === right.connectionId &&
-    sameAccess(left, right)
-  );
-}
-
-/** 공개 안내만 반환하고 원격 예외나 인증정보는 노출하지 않습니다. */
-function failure(
-  code: string,
-  message: string,
-): { ok: false; error: OntologyFailure } {
-  return { ok: false, error: { code, message } };
-}
-
-/** 권한 오류에는 이전 그래프와 초안도 현재 화면에서 숨겨야 합니다. */
-export function invalidatesScope(error: OntologyFailure): boolean {
-  return (
-    error.status === 401 ||
-    error.status === 403 ||
-    [
-      'scope_changed',
-      'access_unavailable',
-      'subject_changed',
-      'connection_changed',
-      'selection_required',
-      'not_connected',
-      'forbidden',
-      'unauthorized',
-    ].includes(error.code)
-  );
-}
-
-/** 창 재활성화 시 저장된 그래프가 여전히 허용된 범위인지 재확인합니다. */
-export async function validateOntologyScope(
-  scope: OntologyScope,
-): Promise<OntologyOutcome<null>> {
-  try {
-    const result = await connectionGateway.getState();
-    if (!result.ok) return result;
-    return sameScope(scope, readScope(result))
-      ? { ok: true, data: null }
-      : failure(
-          'scope_changed',
-          '연결 또는 작업 공간이 변경되었습니다. 현재 범위에서 다시 불러와 주세요.',
-        );
-  } catch {
-    return failure(
-      'bridge_unavailable',
-      '현재 연결 범위를 확인하지 못했습니다.',
-    );
-  }
+    return failure('scope_changed', '그래프의 조회 범위를 확인할 수 없습니다.');
+  return result;
 }
 
 /** 실제 목록 cursor로 한 페이지씩 읽으며 동명 개념을 문서 사이에서 병합하지 않습니다. */
@@ -143,6 +45,8 @@ export async function loadOntologyPage(
   cursor: string | null,
   expected?: OntologyScope,
   document?: string | null,
+  /** 기다리는 동안 새 조회로 대체됐으면 문서를 읽지 않고 끝냅니다. 결과는 버려집니다. */
+  isCurrent: () => boolean = (): boolean => true,
 ): Promise<OntologyOutcome<OntologySnapshot>> {
   try {
     const scope = readScope(await connectionGateway.getState());
@@ -156,6 +60,8 @@ export async function loadOntologyPage(
         'scope_changed',
         '연결이나 작업 공간이 변경되었습니다. 새로 불러와 주세요.',
       );
+    if (!isCurrent())
+      return failure('superseded', '새 조회가 시작되어 이 조회를 마칩니다.');
     if (document) {
       const result = await reloadOntologyDocument(document, scope);
       if (!result.ok) return result;
@@ -196,25 +102,8 @@ export async function loadOntologyPage(
       const results = await Promise.all(
         paths
           .slice(offset, offset + 4)
-          .map(
-            async (
-              document: string,
-            ): Promise<OntologyOutcome<DocumentKnowledge>> => {
-              const result = await knowledgeGateway.read({
-                connectionId: scope.connectionId,
-                document,
-              });
-              if (!result.ok) return result;
-              if (
-                result.data.document !== document ||
-                !sameAccess(scope, result.data.access)
-              )
-                return failure(
-                  'scope_changed',
-                  '그래프의 조회 범위를 확인할 수 없습니다.',
-                );
-              return result;
-            },
+          .map((path: string): Promise<OntologyOutcome<DocumentKnowledge>> =>
+            readGraph(scope, path),
           ),
       );
       // 실패 응답에서도 범위를 먼저 확인해야 이전 tenant 그래프를 보존하지 않습니다.
@@ -257,11 +146,55 @@ export async function loadOntologyPage(
   }
 }
 
+const reviewBasisChanged =
+  '원문 또는 그래프가 변경되었습니다. 그래프를 다시 불러와 대조한 뒤 수정해 주세요.';
+
+type BasisMessages = { changed: string; unverified: string; conflict: string };
+
+/** 지식과 원문을 함께 읽어 같은 범위·문서·원문 판본인지 대조합니다. */
+async function readKnowledgeAndBody(
+  scope: OntologyScope,
+  document: string,
+  messages: BasisMessages,
+  claimId?: string,
+): Promise<OntologyOutcome<{ knowledge: DocumentKnowledge; body: string }>> {
+  const { connectionId } = scope;
+  const [knowledge, body] = await Promise.all([
+    knowledgeGateway.read({
+      connectionId,
+      document,
+      ...(claimId === undefined ? {} : { claimId }),
+    }),
+    documentsGateway.content({ connectionId, document }),
+  ]);
+  if (!sameScope(scope, readScope(await connectionGateway.getState())))
+    return failure('scope_changed', messages.changed);
+  if (!knowledge.ok) return knowledge;
+  if (!body.ok) return body;
+  if (
+    !sameAccess(scope, knowledge.data.access) ||
+    !sameAccess(scope, body.data.access)
+  )
+    return failure('scope_changed', messages.unverified);
+  if (
+    knowledge.data.document !== document ||
+    body.data.document !== document ||
+    knowledge.data.sourceRevision !== body.data.revision
+  )
+    return failure('conflict', messages.conflict);
+  return {
+    ok: true,
+    data: { knowledge: knowledge.data, body: body.data.content },
+  };
+}
+
 /** 수정 시작 시 실제 원문과 현재 주장·판본을 읽고 기존 그래프 기준과 대조합니다. */
 export async function loadCorrectionBasis(
   assertion: MapAssertion,
   scope: OntologyScope,
-  mode: 'correction' | 'review' = 'correction',
+  mode: 'correction' | 'review',
+  /** 이 주장 하나만 볼 때 넘깁니다. 문서 전체의 그래프와 이력은 받지 않습니다. */
+  claimId?: string,
 ): Promise<OntologyOutcome<CorrectionBasis>> {
   try {
     const current = readScope(await connectionGateway.getState());
@@ -292,46 +225,24 @@ export async function loadCorrectionBasis(
         'policy_edit_unsupported',
         '전문가 정책은 별도 판단입니다. 원문 근거 정정으로 덮어쓸 수 없습니다.',
       );
-    const [knowledge, body] = await Promise.all([
-      knowledgeGateway.read({
-        connectionId: scope.connectionId,
-        document: assertion.document,
-      }),
-      documentsGateway.content({
-        connectionId: scope.connectionId,
-        document: assertion.document,
-      }),
-    ]);
-    if (!sameScope(scope, readScope(await connectionGateway.getState())))
-      return failure(
-        'scope_changed',
-        '수정 기준을 읽는 동안 권한 범위가 변경되었습니다.',
-      );
-    if (!knowledge.ok) return knowledge;
-    if (!body.ok) return body;
-    if (
-      !sameAccess(scope, knowledge.data.access) ||
-      !sameAccess(scope, body.data.access)
-    )
-      return failure(
-        'scope_changed',
-        '수정 기준의 권한 범위를 확인할 수 없습니다.',
-      );
-    const data = knowledge.data;
+    const read = await readKnowledgeAndBody(
+      scope,
+      assertion.document,
+      {
+        changed: '수정 기준을 읽는 동안 권한 범위가 변경되었습니다.',
+        unverified: '수정 기준의 권한 범위를 확인할 수 없습니다.',
+        conflict: reviewBasisChanged,
+      },
+      claimId,
+    );
+    if (!read.ok) return read;
+    const { knowledge: data, body } = read.data;
+    if (data.stateRevision !== assertion.knowledge.stateRevision)
+      return failure('conflict', reviewBasisChanged);
     const claim = data.claims.find(
-      (item: (typeof data.claims)[number]): boolean =>
+      (item: KnowledgeClaim): boolean =>
         item.claim_id === assertion.claim?.claim_id,
     );
-    if (
-      data.document !== assertion.document ||
-      body.data.document !== assertion.document ||
-      data.stateRevision !== assertion.knowledge.stateRevision ||
-      data.sourceRevision !== body.data.revision
-    )
-      return failure(
-        'conflict',
-        '원문 또는 그래프가 변경되었습니다. 그래프를 다시 불러와 대조한 뒤 수정해 주세요.',
-      );
     const version = data.machineGraph.schema_version;
     if (
       mode === 'correction' &&
@@ -355,7 +266,7 @@ export async function loadCorrectionBasis(
           knowledge: data,
           value: claim?.reviewed_value ?? assertion.value,
         },
-        body: body.data.content,
+        body,
       },
     };
   } catch {
@@ -378,39 +289,22 @@ export async function loadClaimBasis(
         'selection_required',
         '연결 화면에서 작업 공간을 선택해 주세요.',
       );
-    const { connectionId } = scope;
-    const [knowledge, body] = await Promise.all([
-      knowledgeGateway.read({ connectionId, document, claimId }),
-      documentsGateway.content({ connectionId, document }),
-    ]);
-    if (!sameScope(scope, readScope(await connectionGateway.getState())))
-      return failure(
-        'scope_changed',
-        '판단할 내용을 읽는 동안 연결 또는 작업 공간이 변경되었습니다.',
-      );
-    if (!knowledge.ok) return knowledge;
-    if (!body.ok) return body;
-    if (
-      !sameAccess(scope, knowledge.data.access) ||
-      !sameAccess(scope, body.data.access)
-    )
-      return failure(
-        'scope_changed',
-        '판단할 내용의 권한 범위를 확인할 수 없습니다.',
-      );
-    const data = knowledge.data;
-    if (
-      data.document !== document ||
-      body.data.document !== document ||
-      data.sourceRevision !== body.data.revision
-    )
-      return failure(
-        'conflict',
-        '읽는 동안 원문이 변경되었습니다. 목록을 새로고침한 뒤 다시 골라 주세요.',
-      );
+    const read = await readKnowledgeAndBody(
+      scope,
+      document,
+      {
+        changed:
+          '판단할 내용을 읽는 동안 연결 또는 작업 공간이 변경되었습니다.',
+        unverified: '판단할 내용의 권한 범위를 확인할 수 없습니다.',
+        conflict:
+          '읽는 동안 원문이 변경되었습니다. 목록을 새로고침한 뒤 다시 골라 주세요.',
+      },
+      claimId,
+    );
+    if (!read.ok) return read;
+    const { knowledge: data, body } = read.data;
     const claim = (data.currentClaims ?? data.claims).find(
-      (item: (typeof data.claims)[number]): boolean =>
-        item.claim_id === claimId,
+      (item: KnowledgeClaim): boolean => item.claim_id === claimId,
     );
     // 목록을 읽은 뒤 다른 사람이 처리한 항목은 새 판본으로 다시 판단하지 않습니다.
     if (
@@ -423,7 +317,7 @@ export async function loadClaimBasis(
       data: {
         scope,
         assertion: reviewAssertion(data, claim),
-        body: body.data.content,
+        body,
       },
     };
   } catch {
@@ -476,7 +370,7 @@ export async function saveOntologyDecision(
     const result = await workspaceGateway.execute({
       ...command,
       connectionId: scope.connectionId,
-      expectedScope: workspaceScopeForOntology(scope),
+      expectedScope: pickScope(scope),
     });
     if (!sameScope(scope, readScope(await connectionGateway.getState())))
       return failure(

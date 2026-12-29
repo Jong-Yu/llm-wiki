@@ -34,11 +34,6 @@ def input_budget(manifest):
     return MAX_REFERENCE_INPUT_BYTES
 
 
-# xb는 새 바이너리 파일만 만드는 모드다. 같은 경로에 기존 작업 파일이 있으면 덮어쓰지 않고 실패한다.
-def _write_new(path, raw):
-    write_new(path, raw)
-
-
 def _manifest_bytes(serialized, manifest, revision, error_code):
     """전달된 JSON 객체도 고정한 원래 바이트와 일치해야 신뢰할 수 있다."""
     raw = serialized.encode("utf-8") if isinstance(serialized, str) else serialized
@@ -141,7 +136,7 @@ async def receive_input(client, *, tenant, job_id, run_id, expected_job_revision
         raise AnalysisClientError("input_component_limit")
     input_dir = directory / "inputs"
     private_directory(input_dir, exist_ok=False)
-    _write_new(input_dir / "manifest.json", raw)
+    write_new(input_dir / "manifest.json", raw)
     total, locations = len(raw), {}
     for index, (name, metadata) in enumerate(components.items()):
         # 페이지가 신고한 hash끼리만 비교하면 구성과 manifest를 함께 바꾼 응답을 놓친다.
@@ -153,13 +148,13 @@ async def receive_input(client, *, tenant, job_id, run_id, expected_job_revision
         total += len(payload)
         # 서버의 구성 이름은 대응표에만 두고 로컬 경로는 정해진 번호로 만든다.
         filename = f"component-{index:03}.txt"
-        _write_new(input_dir / filename, payload)
+        write_new(input_dir / filename, payload)
         locations[name] = "inputs/" + filename
     rules = prepared["ruleset_ref"]
     if manifest.get("ruleset_ref") != rules:
         raise AnalysisClientError("ruleset_hash_mismatch")
     release = await _receive_ruleset(client, tenant, rules)
-    _write_new(input_dir / "ruleset.json", canonical_json_bytes(release))
+    write_new(input_dir / "ruleset.json", canonical_json_bytes(release))
     return {**reference, "tenant": tenant, "job_id": job_id, "run_id": run_id,
             "ruleset_ref": rules, "stage": stage,
             "input_ready": True, "can_analyze_input": True, "job_revision": prepared["job_revision"],
@@ -225,7 +220,8 @@ def load_input(fixed_input, directory):
             raise AnalysisClientError("unsafe_input_snapshot")
         raw = _local_bytes(directory, fixed_input["manifest_file"], MAX_INPUT_BYTES)
         manifest = json.loads(raw)
-        _manifest_bytes(raw, manifest, fixed_input["bundle_revision"], "bundle_hash_mismatch")
+        if sha256(raw).hexdigest() != fixed_input["bundle_revision"]:
+            raise AnalysisClientError("bundle_hash_mismatch")
         maximum = input_budget(manifest)
         for key in ("tenant", "job_id", "run_id", "stage"):
             if manifest[key] != fixed_input[key]:

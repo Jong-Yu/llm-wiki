@@ -31,7 +31,7 @@ export const IPC_CHANNELS = {
   appRelaunch: 'app:relaunch',
 } as const;
 
-/** 다시 시작 요청 결과입니다. 성공하면 앱이 곧 닫힙니다. */
+/** 다시 시작 요청 결과입니다. 성공은 접수를 뜻하며, 이어지는 종료 확인에서 취소되면 앱이 닫히지 않습니다. */
 export type RelaunchAppResult =
   | { ok: true }
   | {

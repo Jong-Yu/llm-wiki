@@ -1,11 +1,7 @@
 import { z } from 'zod';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
-import {
-  proposalContextSchema,
-  resolutionBindingSchema,
-} from '@contracts/analysisProposals.contract';
-import { isDocumentPath } from '@contracts/documents.contract';
+import { resolutionBindingSchema } from '@contracts/analysisProposals.contract';
 
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
@@ -89,73 +85,6 @@ export function parseObject(text: string): KnowledgeValue | null {
     return null;
   }
 }
-/** 빈 배열·정확한 공개 스키마를 별도로 검사합니다. */
-function parseContexts(
-  text: string,
-): z.infer<typeof proposalContextSchema>[] | null {
-  try {
-    const parsed = z
-      .array(proposalContextSchema)
-      .max(7)
-      .safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-/** 새 claim의 대응을 ID 유사성으로 추정하지 않고 명시한 관계만 받습니다. */
-function parseBindings(
-  text: string,
-): z.infer<typeof resolutionBindingSchema>[] | null {
-  try {
-    const parsed = z
-      .array(resolutionBindingSchema)
-      .max(100)
-      .safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-/** 여러 ID 입력을 줄·쉼표·공백 경계로 읽습니다. */
-function splitIds(value: string): string[] {
-  return value.trim() ? value.trim().split(/[\s,]+/) : [];
-}
-
-const prepareFieldsSchema = z.object({
-  document: z
-    .string()
-    .refine(isDocumentPath, '실제 Wiki 경로를 입력해 주세요.'),
-  contexts: z
-    .string()
-    .refine(
-      (value: string): boolean => parseContexts(value) !== null,
-      '맥락 문서 배열을 확인해 주세요.',
-    ),
-});
-export type PrepareFields = z.infer<typeof prepareFieldsSchema>;
-const submitFieldsSchema = z.object({
-  whole: z
-    .string()
-    .refine(
-      (value: string): boolean => parseObject(value) !== null,
-      '전체 추출 JSON 객체가 필요합니다.',
-    ),
-  resolves: z
-    .string()
-    .refine(
-      (value: string): boolean =>
-        z.array(id).max(100).safeParse(splitIds(value)).success,
-      '재추출 decision ID를 확인해 주세요.',
-    ),
-  bindings: z
-    .string()
-    .refine(
-      (value: string): boolean => parseBindings(value) !== null,
-      '명시 대응 배열을 확인해 주세요.',
-    ),
-});
-export type SubmitFields = z.infer<typeof submitFieldsSchema>;
 export const decisionFieldsSchema = z
   .object({
     action: z.enum(['exclude', 'keep', 'reextract', 'sentence']),
@@ -224,38 +153,44 @@ export const completionFieldsSchema = z.object({
 });
 export type CompletionFields = z.infer<typeof completionFieldsSchema>;
 
-/** 서버의 현재 검사 버전이 화면에 표시한 후보와 모두 같아야 적용 버튼을 엽니다. */
-export function canApplyProposal(
-  record: ProposalRecord | null,
+/** 현재 후보와 정확히 같은 서버 검사가 통과일 때만 참입니다. */
+export function automaticCheckPassed(
+  record: ProposalRecord,
   validation: ProposalValidation | null,
 ): boolean {
   return (
-    !!record &&
     !!validation &&
-    record.basis_status === 'current' &&
     validation.automatic === 'passed' &&
     validation.proposal_id === record.proposal_id &&
     validation.state_revision === record.state_revision &&
-    validation.candidate_ref.candidate_id ===
-      record.candidate_ref?.candidate_id &&
     validation.candidate_ref.candidate_revision ===
       record.candidate_ref?.candidate_revision
   );
 }
+/** 반영은 통과한 검사의 후보와 입력 기준까지 지금과 같아야 합니다. */
+export function canApplyProposal(
+  record: ProposalRecord,
+  validation: ProposalValidation,
+): boolean {
+  return (
+    automaticCheckPassed(record, validation) &&
+    record.basis_status === 'current' &&
+    validation.candidate_ref.candidate_id === record.candidate_ref?.candidate_id
+  );
+}
+const confirmedApplicationSchema = z.object({
+  saved: z.literal(true),
+  receipt: z.object({
+    source_revision: revision,
+    graph_revision: revision,
+    candidate_ref: candidateRefSchema,
+    human_approval: z.literal(false),
+    cleanup_failures: z.array(z.json()),
+  }),
+});
 /** 실제 저장 함수의 확인 기록이 없는 pending/false 응답을 완료로 해석하지 않습니다. */
 export function confirmedApplication(receipt: KnowledgeValue | null): boolean {
-  return z
-    .object({
-      saved: z.literal(true),
-      receipt: z.object({
-        source_revision: revision,
-        graph_revision: revision,
-        candidate_ref: candidateRefSchema,
-        human_approval: z.literal(false),
-        cleanup_failures: z.array(z.json()),
-      }),
-    })
-    .safeParse(receipt).success;
+  return confirmedApplicationSchema.safeParse(receipt).success;
 }
 /** 고정 현재 원문은 target 문서의 실제 캡처에서만 꺼냅니다. */
 export function currentProposalSource(

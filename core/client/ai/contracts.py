@@ -11,6 +11,9 @@ MAX_SCHEMA_BYTES = 1024 * 1024
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_TRACE_BYTES = 8 * 1024 * 1024
 MAX_EVENTS = 10000
+# Codex가 보내는 사건 이름. 실행은 그 밖의 이름을 거부하고, 실패 진단은 잘못된 줄로 센다.
+CODEX_EVENTS = frozenset(("thread.started", "turn.started", "turn.completed", "turn.failed", "error",
+                          "item.started", "item.updated", "item.completed"))
 # 서버의 현재 불변 문자 추출물 한도와 맞춘다. 원본이 더 커도 자동으로 자르지 않는다.
 MAX_LITERAL_SOURCE_BYTES = 4 * 1024 * 1024
 
@@ -23,6 +26,11 @@ class AIAdapterError(AnalysisClientError):
         super().__init__(code)
         # 거부한 CLI 메시지의 이름표(예: system:hook_started)만 담는다. 메시지 본문은 담지 않는다.
         self.event = event
+
+
+def can_skip(error):
+    """합친 뒤의 보조 확인에서 경고로 남기고 넘어가도 되는 실패인지. 필수 추출 단계에는 쓰지 않는다."""
+    return error.code.startswith("ai_") and error.code not in {"ai_cancelled", "ai_rate_limited"}
 
 
 def raise_recorded(metadata, error):

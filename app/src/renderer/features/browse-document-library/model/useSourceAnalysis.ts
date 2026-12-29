@@ -19,7 +19,6 @@ import type {
 /** 행에 표시할 상태입니다. unknown은 작업 목록을 모두 읽지 못해 "분석 전"을 단정할 수 없는 경우입니다. */
 export type SourceAnalysisView = {
   kind: SourceAnalysisKind | 'unknown';
-  jobId: string | null;
   label?: string;
   pageCount?: number;
   progressPath: string | null;
@@ -143,7 +142,7 @@ export function useSourceAnalysis(
   const start = async (item: LibrarySourceItem): Promise<void> => {
     if (!connectionId || !scope) return;
     const key = sourceAnalysisKey(item.sourceId, item.sourceVersion);
-    if (starting.has(key) || (!!scope && starter.inFlight(item, scope))) return;
+    if (starting.has(key) || starter.inFlight(item, scope)) return;
     setMessage(null);
     setStarting((current: ReadonlySet<string>): ReadonlySet<string> =>
       new Set(current).add(key),
@@ -193,36 +192,29 @@ export function useSourceAnalysis(
       ? (starter.progressPath?.(item, scope) ?? null)
       : null;
     const progressPath = entry?.progressPath ?? localPath;
+    // 다른 작업이 대표로 보이는 동안에는 이 기기의 진행 상태로 덮지 않습니다.
+    const localCurrent = !entry || entry.progressPath === localPath;
     const local = scope ? starter.status?.(item, scope) : null;
-    if (
-      local &&
-      localPath &&
-      (!entry?.progressPath || entry.progressPath === localPath)
-    )
+    if (local && localPath && localCurrent)
       return {
         ...local,
         pageCount: entry?.pageCount,
-        jobId: entry?.jobId ?? null,
         progressPath: localPath,
       };
     if (
       starting.has(key) ||
-      (!!scope &&
-        starter.inFlight(item, scope) &&
-        (!entry?.progressPath || entry.progressPath === localPath))
+      (!!scope && localCurrent && starter.inFlight(item, scope))
     )
-      return { kind: 'running', jobId: entry?.jobId ?? null, progressPath };
+      return { kind: 'running', progressPath };
     if (entry)
       return {
         kind: entry.kind,
         label: entry.label,
         pageCount: entry.pageCount,
-        jobId: entry.jobId || null,
         progressPath,
       };
     return {
       kind: progressPath ? 'attention' : index?.complete ? 'none' : 'unknown',
-      jobId: null,
       progressPath,
     };
   };

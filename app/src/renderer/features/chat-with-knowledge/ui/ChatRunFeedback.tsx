@@ -2,19 +2,10 @@ import type {
   QuestionCommentary,
   QuestionSession,
 } from '@contracts/questionRuns.contract';
-import { useQuery } from '@tanstack/react-query';
-import type { QueryFunctionContext } from '@tanstack/react-query';
-import { useReadQueries } from '@renderer/shared/lib/readQueries';
-import { questionReviews } from '../api/knowledgeChat.api';
-import type { QuestionReview } from '../api/knowledgeChat.api';
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { documentDisplayName } from '@renderer/domains/documents';
-import { isDocumentPath } from '@contracts/documents.contract';
 import type { QuestionEvidence } from '@contracts/questionRuns.contract';
-import { chatTurns } from '../model/chatState';
-import type { ChatTurn } from '../model/chatState';
-import { splitQuestion } from '../model/externalMaterial';
+import { chatRunAnswered } from '../model/chatState';
 import { Link } from 'react-router';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import type { KnowledgeChatModel } from '../model/useKnowledgeChat';
@@ -26,17 +17,15 @@ import {
 } from '../model/chatRunFeedback';
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
+import { TemplateReviewNotice } from './TemplateReviewNotice';
 import styles from './KnowledgeChat.module.scss';
 import {
   Bot,
   CircleCheck,
   History,
   RotateCcw,
-  ArrowRight,
-  FileText,
   Settings,
   KeyRound,
-  Circle,
   Search,
   ChevronDown,
   LoaderCircle,
@@ -100,20 +89,18 @@ type FeedbackProps = {
   disabled: boolean;
   showRetry: boolean;
 };
-const titles: Record<Problem, string> = {
-  pending: '저장 결과를 확인해야 해요',
-  uncertain: '저장 결과를 확인해야 해요',
+/** 저장 확인이 필요한 두 상태는 ChatSaveStatus가 입력칸 위에서 따로 알립니다. */
+type FailureProblem = Exclude<Problem, 'pending' | 'uncertain'>;
+const titles: Record<Exclude<FailureProblem, 'failed'>, string> = {
   connection: 'AI 실행 환경을 확인해 주세요',
   recovery: '초안 보관 상태를 확인해 주세요',
-  failed: '답변을 만들지 못했어요',
   other: '대화 작업을 완료하지 못했어요',
 };
 type FailureAction = { label: string } & (
-  | { command: 'confirm' | 'diagnose' | 'retry' | 'refresh' }
+  | { command: 'diagnose' | 'retry' | 'refresh' }
   | { to: string }
 );
 const failureActions = {
-  confirm: { label: '같은 요청 확인', command: 'confirm' },
   connect: { label: 'AI 연결하기', to: '/settings?section=ai' },
   diagnose: { label: '연결 다시 확인', command: 'diagnose' },
   retry: { label: '다시 묻기', command: 'retry' },
@@ -126,7 +113,7 @@ type FailureProps = Pick<
   FeedbackProps,
   'session' | 'model' | 'disabled' | 'showRetry'
 > & {
-  problem: Problem;
+  problem: FailureProblem;
 };
 type SaveStatusProps = Pick<FeedbackProps, 'model' | 'disabled'> & {
   problem: 'pending' | 'uncertain';
@@ -190,201 +177,6 @@ export function ChatSaveStatus({
   );
 }
 
-const reviewLabels = new Map([
-  ['unreviewed', 'AI 추출'],
-  ['accept', '승인'],
-  ['edit', '수정'],
-  ['reject', '반려'],
-  ['defer', '보류'],
-  ['policy', '정책'],
-]);
-
-/** 검토 읽기 제한은 미판단 수와 다릅니다. 실제 질문에 쓰인 문서에서 검토할 수 있게 합니다. */
-function TemplateReviewNotice({
-  session,
-  model,
-  disabled,
-}: Pick<FeedbackProps, 'session' | 'model' | 'disabled'>): JSX.Element {
-  const run = model.run;
-  const question = chatTurns(model.conversation).find(
-    (item: ChatTurn): boolean =>
-      item.id === run?.questionTurnId && item.role === 'user',
-  );
-  const template = question
-    ? splitQuestion(question.content).registeredTemplate
-    : null;
-  const documents =
-    run?.evidence.filter(
-      (entry: QuestionEvidence): boolean =>
-        entry.kind === 'document' && isDocumentPath(entry.label),
-    ) ?? [];
-  const { cache, snapshot } = useReadQueries();
-  const reviews = useQuery({
-    queryKey: cache.key('chat-question-reviews', session, run?.id, documents),
-    enabled: documents.length > 0 && !snapshot.failure,
-    retry: false,
-    queryFn: ({
-      signal,
-    }: QueryFunctionContext): ReturnType<typeof questionReviews> =>
-      questionReviews(session, documents, signal),
-  });
-  const summary =
-    reviews.isError || snapshot.failure ? undefined : reviews.data;
-  const canRepeat =
-    !!template &&
-    !!run &&
-    run.id === model.thread.runId &&
-    run.questionTurnId === model.thread.questionTurnId &&
-    run.answers.length === 0 &&
-    !run.receipts.some(
-      (receipt: NonNullable<typeof run>['receipts'][number]): boolean =>
-        receipt.saved !== false,
-    );
-  return (
-    <AssistantMessage>
-      <div className="grid gap-3" data-chat-run-failure>
-        <p role="alert">
-          {template
-            ? `‘${template.template.name}’ 양식에 적용할`
-            : '자료에 적용된'}{' '}
-          검토 판단을 모두 확인하지 못해 작성을 멈췄습니다. 질문과 첨부는 남아
-          있습니다.
-        </p>
-        <section
-          className="grid gap-2 rounded-lg border p-4"
-          aria-label="답변 전 검토"
-        >
-          <div className="flex items-center justify-between gap-2 text-sm">
-            <h3 className="m-0 font-semibold">답변 전에 확인할 관계</h3>
-            {summary && summary.total > 0 && (
-              <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs">
-                {summary.incomplete ? '조회한 관계 중 ' : ''}판단 대기{' '}
-                {summary.awaiting}
-              </span>
-            )}
-          </div>
-          {reviews.isFetching && !summary && (
-            <span role="status" className="text-xs text-muted-foreground">
-              질문에 쓰인 자료를 확인하고 있습니다.
-            </span>
-          )}
-          {!!summary?.rows.length && (
-            <ul className="m-0 grid max-h-32 list-none gap-0.5 overflow-auto p-0">
-              {summary.rows.map((item: QuestionReview): JSX.Element => {
-                const decision = item.awaiting
-                  ? '판단 대기'
-                  : (reviewLabels.get(item.decision) ?? '검토 기록');
-                return (
-                  <li key={JSON.stringify([item.document, item.id])}>
-                    <Link
-                      className="focus-ring flex items-center gap-2 rounded-md px-1 py-0.5 text-sm text-foreground! no-underline! hover:underline!"
-                      title={documentDisplayName(item.document)}
-                      to={
-                        '/ontology?' +
-                        new URLSearchParams({
-                          path: item.document,
-                          document: item.document,
-                          view: 'detail',
-                          claim: item.id,
-                        })
-                      }
-                    >
-                      {item.awaiting ? (
-                        <Circle
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-warning"
-                        />
-                      ) : (
-                        <CircleCheck
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground"
-                        />
-                      )}
-                      <span className="min-w-0 flex-1 break-words">
-                        {item.title}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {decision}
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {summary && summary.total > summary.rows.length && (
-            <p className="text-xs text-muted-foreground">
-              확인한 {summary.total}건 중 {summary.rows.length}건을 표시합니다.
-            </p>
-          )}
-          {documents.length > 0 && (
-            <details open={!summary?.rows.length && !reviews.isFetching}>
-              <summary className="cursor-pointer text-sm text-muted-foreground">
-                질문에 쓰인 문서 {documents.length}개
-              </summary>
-              <ul className="m-0 grid max-h-36 list-none gap-1 overflow-auto p-0">
-                {documents.map((item: QuestionEvidence): JSX.Element => (
-                  <li key={item.label}>
-                    <Link
-                      data-slot="question-evidence-link"
-                      className="focus-ring flex items-center gap-2 rounded-md py-1 text-sm text-foreground no-underline underline-offset-4 hover:underline"
-                      to={`/ontology?${new URLSearchParams({ path: item.label, document: item.label, view: 'reviews' })}`}
-                    >
-                      <FileText className="size-4 shrink-0 text-muted-foreground" />
-                      {documentDisplayName(item.label)}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {(summary?.incomplete || reviews.isError) && (
-            <p className="text-xs text-muted-foreground">
-              일부 문서는 질문 당시의 판단을 확인할 수 없습니다.
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button asChild size="sm">
-              <Link
-                to={
-                  documents.length === 1
-                    ? `/review?document=${encodeURIComponent(documents[0].label)}`
-                    : '/review'
-                }
-              >
-                할 일에서 판단 <ArrowRight />
-              </Link>
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              onClick={(): void => {
-                void model.retry();
-              }}
-            >
-              다시 묻기
-            </Button>
-          </div>
-        </section>
-        {canRepeat && (
-          <Button
-            className="w-fit"
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={(): void => {
-              void model.askWithoutTemplate();
-            }}
-          >
-            템플릿 없이 답하기
-          </Button>
-        )}
-      </div>
-    </AssistantMessage>
-  );
-}
-
 /** 오류 설명과 복구 동작을 제공하며 불확실한 저장을 자동 재시도하지 않는다. */
 function FailureNotice({
   session,
@@ -440,51 +232,37 @@ function FailureNotice({
       </div>
     );
   const reasons = {
-    pending:
-      '이전 요청의 응답을 확인하지 못했어요. 같은 요청의 저장 상태를 먼저 확인해 주세요.',
-    uncertain: '생성된 답변의 저장 여부를 확인하지 못했어요.',
     connection:
       model.runtime?.cliConnection?.message ||
       'AI 설정에서 연결 상태를 확인해 주세요.',
     recovery: model.recoveryNotice,
-    failed: failure.message,
     other: model.error,
   };
   const fallback: FailureActionId[] = showRetry
     ? ['refresh', 'retryAnswer']
     : ['refresh'];
   // 상태별 행동과 순서를 명시하고 동일한 버튼·링크 조립은 한 번만 유지합니다.
-  const actions: Record<Problem, FailureActionId[]> = {
-    pending: ['confirm'],
+  const actions: Record<FailureProblem, FailureActionId[]> = {
     connection: ['connect', 'diagnose'],
     // 시안 CH-25: ‘다시 묻기’와 ‘진행 중 작업 보기’입니다.
     failed: showRetry ? ['retry', 'sessions'] : fallback,
-    uncertain: fallback,
     recovery: fallback,
     other: fallback,
   };
+  const searched = new Set(
+    model.run?.evidence
+      .filter((item: QuestionEvidence): boolean => item.kind === 'document')
+      .map((item: QuestionEvidence): string => item.label),
+  ).size;
   // 시안 CH-25: 답 자리 안에 오류 상자(아이콘 · 제목 · 이유)와 행동 단추를 함께 둡니다.
   return (
     <AssistantMessage>
       {problem === 'failed' && model.run && (
         <div className="mb-3 grid gap-2 text-sm text-muted-foreground">
-          {model.run.evidence.some(
-            (item: QuestionEvidence): boolean => item.kind === 'document',
-          ) && (
+          {searched > 0 && (
             <p className="flex items-center gap-2">
               <Search className="size-4" />
-              위키 검색 · 문서{' '}
-              {
-                new Set(
-                  model.run.evidence
-                    .filter(
-                      (item: QuestionEvidence): boolean =>
-                        item.kind === 'document',
-                    )
-                    .map((item: QuestionEvidence): string => item.label),
-                ).size
-              }
-              개
+              위키 검색 · 문서 {searched}개
             </p>
           )}
           <details className="group">
@@ -703,13 +481,7 @@ export function ChatRunFeedback({
   const run = model.run;
   // 새 질문 준비 중에는 이전 완료 실행이 남아 있을 수 있으므로 현재 요청 안내를 우선합니다.
   const preparing = model.busy && !running && Boolean(model.phase);
-  const answerSaved =
-    run !== null &&
-    (run.answers.length > 0 ||
-      run.receipts.some(
-        (receipt: NonNullable<typeof run>['receipts'][number]): boolean =>
-          receipt.saved === true,
-      ));
+  const answerSaved = run !== null && chatRunAnswered(run);
   const showProgress = working && (preparing || !answerSaved);
   const message = preparing ? model.phase : chatRunProgress(run);
   const commentaries = chatRunCommentaries(run, preparing);

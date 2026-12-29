@@ -1,19 +1,18 @@
 import type { JSX } from 'react';
-import { Button } from '@renderer/shared/ui/Button';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import type { ProposalRecord } from '../model/analysisProposal.schema';
 import { readDiagnosticFindings } from '../model/diagnosticFindings';
 import type { DiagnosticFindingView } from '../model/diagnosticFindings';
-import { ProposalClaimDetails } from './ProposalGraphDetails';
-import { ProposalValue } from './ProposalValue';
+import {
+  candidateCollections,
+  ProposalItemDetails,
+} from './ProposalGraphDetails';
 import styles from './ReviewAnalysisProposals.module.scss';
 
 type DiagnosticFindingsProps = {
   report: KnowledgeValue;
   record: ProposalRecord;
-  sentenceOnly?: boolean;
-  onEditCandidate?: () => void;
-  editingDisabled: boolean;
+  sentenceOnly: boolean;
 };
 type ReportedItemsProps = { title: string; items: string[] };
 const verdictLabels = {
@@ -26,12 +25,6 @@ const verdictLabels = {
   schema_limit: '스키마 표현 한계',
   not_run: '미실행',
   undetermined: '판단 불가',
-};
-const targetLabels = {
-  entities: '개념',
-  relations: '관계',
-  attributes: '속성',
-  relation_candidates: '추정 관계 후보',
 };
 
 /** 보고되지 않은 항목을 전체 원문의 무결함으로 해석하지 않습니다. */
@@ -52,13 +45,11 @@ function ReportedItems({ title, items }: ReportedItemsProps): JSX.Element {
   );
 }
 
-/** 진단 원본과 같은 후보의 근거·대상을 읽고 기존 편집 화면으로만 이동합니다. */
+/** 진단 원본과 같은 후보의 근거·대상을 읽기 전용으로 보여 줍니다. */
 export function DiagnosticFindings({
   report,
   record,
-  sentenceOnly = false,
-  onEditCandidate,
-  editingDisabled,
+  sentenceOnly,
 }: DiagnosticFindingsProps): JSX.Element {
   const result = readDiagnosticFindings(report, record);
   if (!result.ok) return <p role="status">{result.message}</p>;
@@ -106,24 +97,14 @@ export function DiagnosticFindings({
                     <section aria-label={`진단 ${index + 1}의 후보 대상`}>
                       <p>
                         {sentenceOnly ? '한 문장 추출안의' : '현재 후보의'}{' '}
-                        {targetLabels[finding.target.collection]} ·{' '}
+                        {candidateCollections[finding.target.collection]} ·{' '}
                         {finding.target.index + 1}번째
                       </p>
-                      {finding.target.collection === 'entities' ? (
-                        <ProposalValue
-                          value={Object.fromEntries(
-                            Object.entries(target).filter(
-                              ([key]: [string, unknown]): boolean =>
-                                key !== 'id',
-                            ),
-                          )}
-                        />
-                      ) : (
-                        <ProposalClaimDetails
-                          value={target}
-                          graph={record.submission}
-                        />
-                      )}
+                      <ProposalItemDetails
+                        collection={finding.target.collection}
+                        value={target}
+                        graph={record.submission}
+                      />
                     </section>
                   ) : (
                     <p>
@@ -163,17 +144,6 @@ export function DiagnosticFindings({
         )}
         <p>분석 당시 원문 기준 · 전체 원문의 검토 완료를 뜻하지 않습니다.</p>
       </details>
-      {onEditCandidate && (
-        <Button
-          variant="secondary"
-          disabled={editingDisabled}
-          onClick={(): void => {
-            if (!editingDisabled) onEditCandidate();
-          }}
-        >
-          진단을 보며 전체 추출 결과 편집
-        </Button>
-      )}
     </section>
   );
 }

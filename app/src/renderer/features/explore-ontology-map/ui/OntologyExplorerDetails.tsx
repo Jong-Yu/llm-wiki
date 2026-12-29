@@ -5,19 +5,16 @@ import type {
   OntologyMapEdge,
 } from '@contracts/ontologyExploration.contract';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
-import type {
-  OntologyFailure,
-  MapAssertion,
-  MapConcept,
-} from '../model/ontologyMap.types';
+import type { ExplorationDetail } from '../model/useExplorationDetail';
+import type { MapAssertion, MapConcept } from '../model/ontologyMap.types';
 import type { JSX } from 'react';
-import { typeColor, typeIcon } from './OntologyGraphCanvas';
+import { OntologyTypeLabel } from './OntologyTypeLabel';
 import { ontologyTermLabel } from '../model/ontologyLabels';
 import { Button } from '@renderer/shared/ui/kit';
 import { X } from 'lucide-react';
 import { SkeletonText } from '@renderer/shared/ui/Skeleton';
 import { OntologyConceptDetails } from './OntologyConceptDetails';
-import { matchesExplorationProjection as matchesProjection } from '../model/useOntologyExploration';
+import { matchesExplorationProjection as matchesProjection } from '../model/explorationGraph';
 import { OntologyAssertionDetails } from './OntologyAssertionDetails';
 import { Link } from 'react-router';
 
@@ -35,29 +32,17 @@ export type Selection =
     }
   | { kind: 'edge'; edge: OntologyMapEdge };
 
-export type DetailState = {
-  key: string;
-  knowledge: DocumentKnowledge | null;
-  error: OntologyFailure | null;
-  loading: boolean;
-};
-
 /** 선택 문서의 기존 상세·편집·검토 주소로만 이동합니다. */
-function taskUrl(
-  document: string,
-  assertion?: MapAssertion,
-  mode?: 'edit' | 'review',
-): string {
+function taskUrl(assertion: MapAssertion, mode?: 'edit' | 'review'): string {
   const params = new URLSearchParams({
-    path: document,
-    document,
+    path: assertion.document,
+    document: assertion.document,
     view: 'detail',
     from: 'map',
+    claim: assertion.claim?.claim_id ?? assertion.key,
   });
-  if (assertion)
-    params.set('claim', assertion.claim?.claim_id ?? assertion.key);
   if (mode) params.set('mode', mode);
-  else if (assertion) params.set('tab', 'history');
+  else params.set('tab', 'history');
   return `/ontology?${params.toString()}`;
 }
 
@@ -70,13 +55,12 @@ type OntologyExplorerDetailsProps = {
   setSelection: Dispatch<SetStateAction<Selection | null>>;
   fullConcept: MapConcept | undefined;
   relationActions: JSX.Element | null;
-  shownDetail: DetailState | null;
+  shownDetail: ExplorationDetail | null;
   loadedAssertions: MapAssertion[];
   knowledge: DocumentKnowledge | null | undefined;
   model: OntologyExplorationModel;
   active: boolean;
-  workspaceActive: boolean;
-  setDetail: Dispatch<SetStateAction<DetailState | null>>;
+  leaveScope: () => void;
   loadedEdges: OntologyMapEdge[];
   setSearchOpen: Dispatch<SetStateAction<boolean>>;
   focus: MapConcept;
@@ -100,8 +84,7 @@ export function OntologyExplorerDetails({
   knowledge,
   model,
   active,
-  workspaceActive,
-  setDetail,
+  leaveScope,
   loadedEdges,
   setSearchOpen,
   focus,
@@ -116,16 +99,10 @@ export function OntologyExplorerDetails({
     >
       <header className="grid gap-1 border-b p-4">
         {selectionKicker ? (
-          <span
-            className="flex items-center gap-2 text-xs font-medium"
-            style={{ color: typeColor(selectionKicker) }}
-          >
-            {((): JSX.Element => {
-              const KickerIcon = typeIcon(selectionKicker);
-              return <KickerIcon className="size-3.5" aria-hidden="true" />;
-            })()}
-            {ontologyTermLabel(selectionKicker)}
-          </span>
+          <OntologyTypeLabel
+            type={selectionKicker}
+            label={ontologyTermLabel(selectionKicker)}
+          />
         ) : (
           <span className="text-xs font-medium text-muted-foreground">
             {selectionTitle}
@@ -181,12 +158,8 @@ export function OntologyExplorerDetails({
             assertions={loadedAssertions}
             knowledge={knowledge ?? null}
             scope={model.scope}
-            active={active && workspaceActive}
-            onScopeInvalidated={(): void => {
-              setSelection(null);
-              setDetail(null);
-              model.reload();
-            }}
+            active={active}
+            onScopeInvalidated={leaveScope}
             onSelectAssertion={(assertion: MapAssertion): void => {
               const edge = loadedEdges.find((item: OntologyMapEdge): boolean =>
                 matchesProjection(item, assertion),
@@ -214,25 +187,15 @@ export function OntologyExplorerDetails({
           <>
             <OntologyAssertionDetails assertion={fullAssertion} />
             <div className="grid gap-1 border-t pt-3 [&_a]:text-primary [&_a]:hover:underline [&_a]:inline-flex [&_a]:items-center [&_a]:gap-1">
-              <Link to={taskUrl(fullAssertion.document, fullAssertion)}>
+              <Link to={taskUrl(fullAssertion)}>
                 문서별 지도에서 검토 이력 보기
               </Link>
               {model.scope?.permissions.includes('ontology_review') && (
                 <>
-                  <Link
-                    to={taskUrl(fullAssertion.document, fullAssertion, 'edit')}
-                  >
+                  <Link to={taskUrl(fullAssertion, 'edit')}>
                     원문 근거 정정
                   </Link>
-                  <Link
-                    to={taskUrl(
-                      fullAssertion.document,
-                      fullAssertion,
-                      'review',
-                    )}
-                  >
-                    검토하기
-                  </Link>
+                  <Link to={taskUrl(fullAssertion, 'review')}>검토하기</Link>
                 </>
               )}
             </div>

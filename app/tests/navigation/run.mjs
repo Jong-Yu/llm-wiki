@@ -2,8 +2,8 @@ import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
 import electron from 'electron';
+import { buildCheck, stopProcess, waitForReady } from '../testRuntime.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const project = resolve(appRoot, '..');
@@ -24,44 +24,14 @@ server.stderr.on('data', (data) => {
   serverError += data.toString();
 });
 try {
-  const url = await new Promise((accept, reject) => {
-    const timeout = setTimeout(
-      () => reject(new Error('Isolated server startup timeout')),
-      15000,
-    );
-    server.stdout.on('data', (bytes) => {
-      const match = /READY (http:\/\/127\.0\.0\.1:\d+)/.exec(bytes.toString());
-      if (match) {
-        clearTimeout(timeout);
-        accept(match[1]);
-      }
-    });
-    server.once('exit', () => {
-      clearTimeout(timeout);
-      reject(new Error(serverError || 'Isolated server stopped'));
-    });
+  const url = await waitForReady(server, {
+    timeoutMessage: () => 'Isolated server startup timeout',
+    stoppedMessage: () => serverError || 'Isolated server stopped',
   });
-  await build({
-    configFile: false,
-    root: appRoot,
-    logLevel: 'error',
-    resolve: {
-      alias: {
-        '@main': join(appRoot, 'src/main'),
-        '@contracts': join(appRoot, 'src/shared/contracts'),
-        '@renderer': join(appRoot, 'src/renderer'),
-      },
-    },
-    ssr: { noExternal: true, external: ['electron'] },
-    build: {
-      ssr: join(appRoot, 'tests/navigation/verify.ts'),
-      outDir: temporary,
-      emptyOutDir: false,
-      rolldownOptions: {
-        external: ['electron'],
-        output: { entryFileNames: 'verify.mjs' },
-      },
-    },
+  await buildCheck({
+    appRoot,
+    entry: 'tests/navigation/verify.ts',
+    outDir: temporary,
   });
   for (const phase of ['verify']) {
     const child = spawn(electron, [join(temporary, 'verify.mjs')], {
@@ -83,9 +53,6 @@ try {
       throw new Error(`Navigation checks failed (${phase}: ${code})`);
   }
 } finally {
-  server.kill('SIGTERM');
-  await new Promise((done) =>
-    server.exitCode !== null ? done() : server.once('exit', done),
-  );
+  await stopProcess(server);
   await rm(temporary, { recursive: true, force: true });
 }

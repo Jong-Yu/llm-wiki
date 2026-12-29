@@ -9,28 +9,24 @@ from mcp.types import CallToolResult, ToolAnnotations
 from core.mcp.presentation import ADDITIVE
 from pydantic import Field, StrictInt, StrictStr
 
-from core.modules.access.policy import AccessDenied
 from core.common.access import access_dict
 from core.modules.correspondences.store import CorrespondenceStore
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import require_scope
 from core.mcp.results import _invoke
 from core.mcp.schemas import CorrespondenceReasonInput, SourceRevisionInput
 
 
 # 조회와 변경 도구를 등록한다. 읽기 전용 표시만으로 쓰기 권한이 부여되는 것은 아니다.
-def _register_correspondence_tools(server, get_store):
+def _register_correspondence_tools(server):
     """D-038 judgments use the existing individually authenticated tenant scope."""
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
     mutation = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
     # 현재 인증 주체를 actor로 구성해 CorrespondenceStore에 전달한다. 호출자가 actor를 임의로 보내지 않는다.
     def invoke(name, method, **arguments):
-        store = get_store()
-        scope = _authorized_scope.get()
-        if scope is None:
-            raise AccessDenied()
-        actor = access_dict(scope)
-        return _invoke(store, name, lambda: getattr(CorrespondenceStore(store, actor), method)(**arguments))
+        scope = require_scope()
+        store = scope.store
+        return _invoke(store, name, lambda: getattr(CorrespondenceStore(store, access_dict(scope)), method)(**arguments))
 
     # 대응의 판단 상태와 실제 적용 조건·근거 최신성을 함께 조회한다.
     @server.tool(annotations=read_only, structured_output=False)

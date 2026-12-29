@@ -37,6 +37,7 @@ import { useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { documentTaskPath } from '@renderer/shared/lib/workflowNavigation';
 import { RemoteDocumentProgress } from './RemoteDocumentProgress';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
+import { RegistrationUpdateReview } from '@renderer/domains/documents';
 import { documentTaskScope } from '../tasks/documentTaskScope';
 import {
   NotificationWorkflow,
@@ -303,6 +304,17 @@ export function TaskDetail({
       error={error}
       onAction={act}
       textReviewPath={textReviewPath}
+      executionContent={
+        session && snapshot?.phase === 'update_review' && snapshot.update ? (
+          <RegistrationUpdateReview
+            preview={snapshot.update}
+            busy={busy || snapshot.busy || !scope.canPrepare}
+            onConfirm={(): void => {
+              void session.confirmUpdate().then(load);
+            }}
+          />
+        ) : undefined
+      }
       historyPath={`/documents?${new URLSearchParams({ taskId, view: 'history' })}`}
     />
   );

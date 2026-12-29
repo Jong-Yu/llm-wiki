@@ -25,9 +25,9 @@ type OntologyConceptCardProps = {
   leaveNode: () => void;
   color: string;
   TypeIcon: LucideIcon;
-  attributeRows: (node: LayoutNode) => [string, string][];
+  attributes: [string, string][];
   relationTotal: number;
-  conceptDocuments: ReadonlyMap<string, number>;
+  documentCount: number;
 };
 
 /** 지도 위의 개념 카드 한 장입니다. 한 번 누르면 정보를, 두 번 누르면 중심 이동을 요청합니다. */
@@ -44,9 +44,9 @@ export function OntologyConceptCard({
   leaveNode,
   color,
   TypeIcon,
-  attributeRows,
+  attributes,
   relationTotal,
-  conceptDocuments,
+  documentCount,
 }: OntologyConceptCardProps): JSX.Element {
   return (
     <button
@@ -97,7 +97,7 @@ export function OntologyConceptCard({
         <span className="truncate">{node.concept.entity.label}</span>
       </strong>
       {/* 시안 카드: 속성 이름 · 값 줄(카드 높이에 들어가는 만큼) */}
-      {attributeRows(node).map(
+      {attributes.map(
         ([name, value]: [string, string], index: number): JSX.Element => (
           <span
             key={`${name}:${index}`}
@@ -115,7 +115,7 @@ export function OntologyConceptCard({
         </span>
         <span className="flex items-center gap-1">
           <FileText className="size-3" aria-hidden="true" />
-          문서 {conceptDocuments.get(node.concept.entity.label) ?? 1}
+          문서 {documentCount}
         </span>
       </span>
     </button>

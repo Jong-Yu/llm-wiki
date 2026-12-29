@@ -40,19 +40,16 @@ export function SelectTrigger({
   );
 }
 
-type SelectContentProps = ComponentProps<typeof SelectPrimitive.Content> & {
-  container?: HTMLElement | null;
-};
+type SelectContentProps = ComponentProps<typeof SelectPrimitive.Content>;
 
 export function SelectContent({
   className,
   children,
   position = 'popper',
-  container,
   ...props
 }: SelectContentProps): JSX.Element {
   return (
-    <SelectPrimitive.Portal container={usePortalContainer(container)}>
+    <SelectPrimitive.Portal container={usePortalContainer()}>
       <SelectPrimitive.Content
         data-slot="select-content"
         position={position}

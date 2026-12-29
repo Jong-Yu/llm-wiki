@@ -92,6 +92,11 @@ def _masked(content, ranges):
     return "".join(characters)
 
 
+def written_evidence_ids(content):
+    """본문에 적힌 근거 표식을 첫 등장 순서로 모은다. 고치지 않으며 검사는 render_evidence_citations가 한다."""
+    return list(dict.fromkeys(_MARKER.findall(content)))
+
+
 def render_evidence_citations(content, declared_ids, registry, *, limit=MAX_CITATIONS):
     """[[근거ID]]의 첫 등장 순서로 content/citations/evidence_ids를 함께 만든다.
 

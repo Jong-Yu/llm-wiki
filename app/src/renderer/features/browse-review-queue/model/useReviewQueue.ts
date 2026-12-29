@@ -1,97 +1,77 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
-import { readTodoPage, ReviewQueueError } from '../api/reviewQueue.api';
+import { readTodo, ReviewQueueError } from '../api/reviewQueue.api';
 import type { TodoQuery } from '../api/reviewQueue.api';
 import { mergeReviewQueuePages } from './reviewQueuePages';
-import { reviewStateSchema } from './reviewQueue.schema';
-import type { ReviewQueuePage, ReviewQueueState } from './reviewQueue.types';
+import { presentTodo } from './reviewQueuePresentation';
+import type { ReviewQueuePage } from './reviewQueue.types';
 
 export type ReviewQueueModel = {
   page: ReviewQueuePage | null;
   busy: boolean;
   error: string | null;
-  refreshRequired: boolean;
   reload: (keepPage?: boolean) => void;
   loadMore: () => void;
 };
+/** reset은 목록을 비우고, refresh는 둔 채로 첫 쪽을 읽고, append는 다음 쪽을 잇습니다. */
+type ReadMode = 'reset' | 'refresh' | 'append';
+/** 읽은 목록과 그때의 거르기입니다. 거르기가 바뀌면 화면에서 숨깁니다. */
+type LoadedQueue = { page: ReviewQueuePage; filterKey: string };
 
 /** 활성 화면에서만 할 일 목록을 읽고 거르기·접근 범위가 바뀐 응답은 폐기합니다. */
-export function useReviewQueue(
-  states: readonly ReviewQueueState[],
-  query: TodoQuery,
-): ReviewQueueModel {
+export function useReviewQueue({
+  kind,
+  document,
+  text,
+}: TodoQuery): ReviewQueueModel {
   const active = useWorkspaceActivity();
-  const [page, setPage] = useState<ReviewQueuePage | null>(null);
+  const [loaded, setLoaded] = useState<LoadedQueue | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [refreshRequired, setRefreshRequired] = useState(false);
-  const [loadedFilter, setLoadedFilter] = useState<string | null>(null);
   const generation = useRef(0);
   const pending = useRef(false);
-  const currentPage = useRef<ReviewQueuePage | null>(null);
-  const needsRefresh = useRef(false);
-  const stateKey = [...states].sort().join('|');
-  const filterKey = JSON.stringify([
-    stateKey,
-    query.kind,
-    query.document,
-    query.text.trim(),
-  ]);
-  const selected = useMemo(
-    (): ReviewQueueState[] =>
-      reviewStateSchema.array().parse(stateKey ? stateKey.split('|') : []),
-    [stateKey],
-  );
-  const { kind, document, text } = query;
+  // 렌더 전에 들어온 다음 요청도 최신 목록을 기준으로 판단합니다.
+  const current = useRef<LoadedQueue | null>(null);
+  const filterKey = JSON.stringify([kind, document, text.trim()]);
+
+  const show = useCallback((next: LoadedQueue | null): void => {
+    current.current = next;
+    setLoaded(next);
+  }, []);
 
   const read = useCallback(
-    async (more: boolean, keepPage: boolean = false): Promise<void> => {
+    async (mode: ReadMode): Promise<void> => {
+      if (!active) return;
+      const previous = mode === 'append' ? current.current?.page : null;
       // 첫 쪽 재조회는 저장 전 시작한 다음 쪽 요청보다 우선합니다.
-      if (!active || (more && (pending.current || needsRefresh.current)))
+      if (
+        mode === 'append' &&
+        (pending.current || !previous?.nextCursor || previous.requiresRefresh)
+      )
         return;
-      const previous = more ? currentPage.current : null;
-      if (more && !previous?.nextCursor) return;
       const request = ++generation.current;
       pending.current = true;
       setBusy(true);
       setError(null);
-      if (!more && !keepPage) {
-        currentPage.current = null;
-        setPage(null);
-        setLoadedFilter(null);
-        needsRefresh.current = false;
-        setRefreshRequired(false);
-      }
+      if (mode === 'reset') show(null);
       try {
-        const result = await readTodoPage(
-          selected,
+        const result = await readTodo(
           { kind, document, text },
           previous?.nextCursor ?? null,
         );
         if (request !== generation.current) return;
-        const next = mergeReviewQueuePages(previous, result);
-        currentPage.current = next;
-        setPage(next);
-        setLoadedFilter(filterKey);
-        needsRefresh.current = next.requiresRefresh;
-        setRefreshRequired(next.requiresRefresh);
+        const page = mergeReviewQueuePages(
+          previous ?? null,
+          presentTodo(result),
+        );
+        show({ page, filterKey });
       } catch (cause: unknown) {
         if (request !== generation.current) return;
-        if (cause instanceof ReviewQueueError && cause.invalidatesScope) {
-          currentPage.current = null;
-          setPage(null);
-          setLoadedFilter(null);
-        }
-        if (cause instanceof ReviewQueueError && cause.requiresRefresh) {
-          needsRefresh.current = true;
-          setRefreshRequired(true);
-          if (currentPage.current) {
-            currentPage.current = {
-              ...currentPage.current,
-              requiresRefresh: true,
-            };
-            setPage(currentPage.current);
-          }
+        if (cause instanceof ReviewQueueError) {
+          const kept = current.current;
+          if (cause.invalidatesScope) show(null);
+          else if (cause.requiresRefresh && kept)
+            show({ ...kept, page: { ...kept.page, requiresRefresh: true } });
         }
         setError(
           cause instanceof Error
@@ -105,7 +85,7 @@ export function useReviewQueue(
         }
       }
     },
-    [active, filterKey, selected, kind, document, text],
+    [active, filterKey, kind, document, text, show],
   );
 
   useEffect((): (() => void) => {
@@ -114,19 +94,15 @@ export function useReviewQueue(
     const activation = generation.current;
     // 개발 StrictMode의 폐기된 활성화는 요청하지 않고 복귀한 화면은 첫 페이지부터 확인합니다.
     queueMicrotask((): void => {
-      if (active && activation === generation.current) void read(false, true);
+      if (active && activation === generation.current) void read('refresh');
     });
     const changed = (): void => {
       generation.current += 1;
       pending.current = false;
-      currentPage.current = null;
-      needsRefresh.current = false;
-      setPage(null);
-      setLoadedFilter(null);
+      show(null);
       setError(null);
       setBusy(false);
-      setRefreshRequired(false);
-      if (active) void read(false);
+      if (active) void read('reset');
     };
     window.addEventListener('wiki-connection-changed', changed);
     return (): void => {
@@ -134,18 +110,17 @@ export function useReviewQueue(
       pending.current = false;
       window.removeEventListener('wiki-connection-changed', changed);
     };
-  }, [active, read]);
+  }, [active, read, show]);
 
   return {
-    page: loadedFilter === filterKey ? page : null,
+    page: loaded?.filterKey === filterKey ? loaded.page : null,
     busy,
     error,
-    refreshRequired,
     reload: (keepPage: boolean = false): void => {
-      void read(false, keepPage);
+      void read(keepPage ? 'refresh' : 'reset');
     },
     loadMore: (): void => {
-      void read(true);
+      void read('append');
     },
   };
 }

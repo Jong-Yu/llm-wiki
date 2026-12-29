@@ -6,14 +6,14 @@ import { LogOut } from 'lucide-react';
 import { Button as KitButton, PageSection } from '@renderer/shared/ui/kit';
 import type { JSX, ReactNode } from 'react';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { useWorkspaceTools } from '../model/useWorkspaceTools';
+import { useAiRuntime } from '../model/useAiRuntime';
+import { useServerConnection } from '../model/useServerConnection';
 import { describeToolsProtection } from '../model/workspaceToolsState';
 import { ServerAccessForm } from './ServerAccessForm';
 import { WorkspaceAccessForm } from './WorkspaceAccessForm';
 import { PersonalAiSettings } from './PersonalAiSettings';
 import styles from './WorkspaceTools.module.scss';
 
-/** 서버 계정과 개인 AI의 연결 설정을 조립합니다. */
 type WorkspaceToolsProps = {
   accountUsage?: ReactNode;
   /** 화면(테마) 칸 내용입니다. 없으면 칸을 표시하지 않습니다. */
@@ -24,13 +24,11 @@ type SectionId = 'account' | 'ai' | 'appearance' | 'diagnostics';
 type SettingsSectionProps = {
   id: SectionId;
   title: ReactNode;
-  description?: string;
   highlighted: boolean;
   busy?: boolean;
   children: ReactNode;
 };
 
-/** 설정 한 칸입니다. 주소로 고른 칸은 왼쪽 줄로 표시합니다. */
 /** 시안 ST-01 ‘· 편집·검토 권한’처럼 지금 작업 공간의 쓰기 권한을 짧게 붙입니다. */
 function roleLabel(permissions: string[] | undefined): string {
   if (!permissions) return '';
@@ -45,10 +43,10 @@ function roleLabel(permissions: string[] | undefined): string {
         : ' · 읽기 권한';
 }
 
+/** 설정 한 칸입니다. 주소로 고른 칸은 왼쪽 줄로 표시합니다. */
 function SettingsSection({
   id,
   title,
-  description,
   highlighted,
   busy,
   children,
@@ -59,7 +57,6 @@ function SettingsSection({
       data-settings-section={id}
       titleId={`settings-${id}-title`}
       title={title}
-      description={description}
       highlighted={highlighted}
       aria-busy={busy}
       // 시안 ST-01: 첫 칸도 위아래 24px 여백을 둡니다.
@@ -70,11 +67,13 @@ function SettingsSection({
   );
 }
 
+/** 서버 계정과 개인 AI의 연결 설정을 조립합니다. */
 export function WorkspaceTools({
   accountUsage,
   appearance,
 }: WorkspaceToolsProps): JSX.Element {
-  const tools = useWorkspaceTools();
+  const tools = useServerConnection();
+  const ai = useAiRuntime();
   const location = useLocation();
   const [search] = useSearchParams();
   const section = search.get('section');
@@ -86,7 +85,7 @@ export function WorkspaceTools({
     null,
   );
   // 주소로 고른 칸(예: 상태줄의 AI 설정)으로 내려 줍니다. 위쪽 칸 내용이 읽힌 뒤에도 한 번 더 맞춥니다.
-  const runtimeLoaded = tools.runtime !== null;
+  const runtimeLoaded = ai.runtime !== null;
   useEffect((): void => {
     if (!focus) return;
     document
@@ -101,15 +100,8 @@ export function WorkspaceTools({
   const busy = tools.connectionPending !== null;
   const accountForm = tools.connection ? (
     <ServerAccessForm
-      key={connected?.connectionId ?? 'disconnected'}
-      serverUrl={
-        connected?.serverUrl ??
-        tools.connection.rememberedAccount?.serverUrl ??
-        ''
-      }
-      name={
-        connected?.displayName ?? tools.connection.rememberedAccount?.name ?? ''
-      }
+      serverUrl={tools.connection.rememberedAccount?.serverUrl ?? ''}
+      name={tools.connection.rememberedAccount?.name ?? ''}
       busy={busy}
       isConnecting={tools.connectionPending === 'connect'}
       onConnect={tools.connect}
@@ -186,8 +178,8 @@ export function WorkspaceTools({
             <div className={styles.connectionSummary}>
               <div className={styles.connectionState}>
                 <span>연결 상태</span>
-                <span className={connected ? styles.goodBadge : styles.badge}>
-                  {busy ? '확인 중' : connected ? '연결됨' : '연결 전'}
+                <span className={styles.badge}>
+                  {busy ? '확인 중' : '연결 전'}
                 </span>
               </div>
               <div className={styles.utilityActions}>
@@ -213,7 +205,7 @@ export function WorkspaceTools({
                     저장한 연결 복원
                   </button>
                 )}
-                {(connected || protection?.saved) && (
+                {protection?.saved && (
                   <button
                     type="button"
                     className={styles.textButton}
@@ -252,10 +244,10 @@ export function WorkspaceTools({
           highlighted={focus === 'ai'}
         >
           <PersonalAiSettings
-            state={tools.runtime}
-            pending={tools.runtimePending}
-            error={tools.runtimeError}
-            onRequest={tools.runRuntime}
+            state={ai.runtime}
+            pending={ai.runtimePending}
+            error={ai.runtimeError}
+            onRequest={ai.runRuntime}
             accountUsage={accountUsage}
             usageLinkKey={
               focus === 'ai' && location.hash === '#account-usage'
@@ -280,9 +272,9 @@ export function WorkspaceTools({
           highlighted={focus === 'diagnostics'}
         >
           <div ref={setDiagnosticsHost} />
-          {tools.runtime ? null : (
+          {ai.runtime ? null : (
             <p className={styles.note}>
-              {tools.runtimePending
+              {ai.runtimePending
                 ? '프로그램 정보를 읽고 있습니다…'
                 : '프로그램 정보를 읽지 못했습니다.'}
             </p>

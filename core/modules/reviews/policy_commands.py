@@ -13,7 +13,8 @@ from core.common.cleanup import cleanup_details
 from . import contracts
 from .commands import _append_locked
 from .contracts import ReviewConflictError, ReviewValidationError
-from .values import _token, _reason, _actor, _target_entities
+from .values import _token, _reason, _actor, _targets_of
+from .policy_values import _normalize_policy
 from .state import _scope, _epoch, _is_policy, _inactive_policy, _policy_visible
 
 
@@ -34,7 +35,7 @@ def _policy_mutate(self, document, *, claim_id, event_id, expected_state_revisio
                 raise ReviewConflictError(document, expected_state_revision, tokens["state_revision"])
             baseline = self._render(source, graph_raw, ledger, tokens, policies=False)
             snapshot = self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
-            if baseline["status"] != "ready" or baseline["machine_graph"].get("schema_version") not in (3, 4, 5, 6):
+            if baseline["status"] != "ready" or baseline["machine_graph"].get("schema_version") not in contracts.SCHEMA_VERSIONS:
                 raise ReviewValidationError("Policy changes require a current v3, v4 or v5 extraction")
             undone = None
             if event_id is not None:
@@ -54,14 +55,10 @@ def _policy_mutate(self, document, *, claim_id, event_id, expected_state_revisio
             identifier = uuid4().hex
             before = _inactive_policy() if previous is None else deepcopy(previous["after"])
             after = (deepcopy(undone["before"]) if undone is not None
-                     else self._normalize_policy(replacement, entities, snapshot, claim["collection"], scope, identifier))
+                     else _normalize_policy(self, replacement, entities, snapshot, claim["collection"], scope, identifier))
             source_state = {"decision": claim["decision"], "value": deepcopy(claim["reviewed_value"])}
-            target_entities = _target_entities(claim["value"], baseline["machine_graph"]["entities"])
-            for state in (before, after):
-                if state["value"] is not None:
-                    for entity in _target_entities(state["value"], baseline["machine_graph"]["entities"]):
-                        if entity["id"] not in {item["id"] for item in target_entities}:
-                            target_entities.append(entity)
+            stated = [state["value"] for state in (before, after) if state["value"] is not None]
+            target_entities = _targets_of([claim["value"], *stated], baseline["machine_graph"]["entities"])
             event = {"id": identifier, "action": "policy_undo" if undone is not None else "policy",
                      "claim_id": claim_id, "collection": claim["collection"],
                      "target": {"claim": deepcopy(claim["value"]), "entities": target_entities},

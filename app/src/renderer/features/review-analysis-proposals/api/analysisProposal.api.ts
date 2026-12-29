@@ -1,4 +1,4 @@
-import { pickScope, sessionScope } from '@contracts/access.contract';
+import { sessionScope } from '@contracts/access.contract';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
 import { connectionGateway } from '@renderer/platform/connection';
@@ -26,10 +26,6 @@ export async function loadProposalScope(): Promise<ProposalScope> {
     ...sessionScope(value, value.selection),
     permissions: workspace.permissions,
   };
-}
-/** 저장 인가가 아닌 조회 당시 범위 비교값만 전송합니다. */
-export function proposalExpectedScope(scope: ProposalScope): WorkspaceScope {
-  return pickScope(scope);
 }
 /** 본문·검토의 현재 버전을 읽고 원래 범위와 다른 응답은 숨깁니다. */
 export async function loadProposalKnowledge(

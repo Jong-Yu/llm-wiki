@@ -76,6 +76,7 @@ export function useDocumentTrash(
   const current = useRef(scopeKey);
   const mounted = useRef(true);
   const running = useRef<symbol | null>(null);
+  const shown = useRef(active);
   const [busyScope, setBusyScope] = useState<symbol | null>(null);
   const [feedback, setFeedback] = useState<{
     scopeKey: symbol;
@@ -94,6 +95,9 @@ export function useDocumentTrash(
       mounted.current = false;
     };
   }, [scopeKey]);
+  useLayoutEffect((): void => {
+    shown.current = active;
+  }, [active]);
   const query = useQuery({
     queryKey: cache.key('document-trash', queryScope),
     enabled: showItems && active && scope !== null && !snapshot.failure,
@@ -130,7 +134,8 @@ export function useDocumentTrash(
       // 기존 읽기 무효화 경로를 사용하며 다른 화면의 편집 초안은 유지합니다.
       cache.invalidate();
       onChanged?.();
-      if (showItems) void query.refetch();
+      // 보이는 화면은 위 무효화가 다시 읽기 시작한 결과를 함께 쓰고, 떠난 화면은 변경 전에 시작한 조회를 버리고 다시 읽습니다.
+      if (showItems) void query.refetch({ cancelRefetch: !shown.current });
     } catch (error) {
       if (!mounted.current || current.current !== startedScope) return;
       if (

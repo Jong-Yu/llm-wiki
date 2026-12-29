@@ -85,10 +85,14 @@ async function readTitles(
 }
 
 /** 본문과 쓰기 기준 판본을 복제하지 않고 목록의 제목과 표시 정보만 보완합니다. */
-export function useDocumentRouteTitles(
-  enabled: boolean,
-  includeStatus: boolean,
-): void {
+export function useDocumentRouteTitles({
+  enabled,
+  includeStatus,
+}: {
+  enabled: boolean;
+  /** 문서 상세에서만 제목과 함께 추출 상태·크기까지 읽습니다. */
+  includeStatus: boolean;
+}): void {
   const { cache, snapshot } = useReadQueries();
   const result = useQuery({
     queryKey: cache.key('document-titles', includeStatus),

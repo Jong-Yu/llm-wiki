@@ -5,10 +5,11 @@
 
 from uuid import uuid4
 
-from core.common.json_codec import canonical_json_hash
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.analysis_jobs import commands as job_commands, records
 from core.modules.sources import files as source_files
 from . import basis, capture, contracts as limits, files
+from core.modules.analysis_jobs.contracts import MAX_EVENTS
 from core.modules.analysis_jobs.registration import registration, materialize
 
 
@@ -33,7 +34,7 @@ def opened(self, job_id, tenant, user_id, run_id, authorize, permission, expecte
 
 def after(self, job, actor, operation, **details):
     # 작업 이벤트를 추가할 새 상태만 만들고 한도를 검사한다. 이 함수 자체가 파일을 쓰지는 않는다.
-    if len(job["events"]) >= 1000:
+    if len(job["events"]) >= MAX_EVENTS:
         raise limits.InputLimitError("The job event limit was reached.")
     value = {**job, "events": [*job["events"], job_commands.event("reported", actor, self.jobs._now(),
         operation=operation, run_id=job["run_id"], **details)]}
@@ -124,8 +125,9 @@ def prepare(self, job_id, *, tenant, user_id, run_id, expected_job_revision, sta
             "data/context.json": capture.encoded({"kind": "context_data_not_instructions", "documents": documents}),
             "data/hints.json": capture.encoded({"status": "not_provided", "items": []}),
             "rules/manifest.json": release["manifest_text"]}
-        if registration(job) is not None:
-            components["data/registration.json"] = capture.encoded(registration(job))
+        registered = registration(job)
+        if registered is not None:
+            components["data/registration.json"] = capture.encoded(registered)
             conversion = records.read(self.jobs, self.jobs.job_root(job_id) / "conversion.json")
             if stage == "prepare_wiki":
                 markdown, conversion = materialize(self.jobs, job, actor)
@@ -138,7 +140,7 @@ def prepare(self, job_id, *, tenant, user_id, run_id, expected_job_revision, sta
             components["rules/" + name] = value["content"]
         extraction_ref = None
         complete = not skipped
-        if registration(job) is not None:
+        if registered is not None:
             complete = complete and (conversion["complete"] or conversion.get('user_input_resolution', {}).get('complete', False))
         if extraction is not None:
             extraction_ref = {key: extraction["manifest"][key] for key in ("extraction_id", "extraction_revision", "content_sha256")}
@@ -167,13 +169,13 @@ def prepare(self, job_id, *, tenant, user_id, run_id, expected_job_revision, sta
             "selection": selected, "target_document": target_document, "dependency": dependency,
             "dependency_revision": capture.dependency_revision(dependency),
             "scope": {"requested": selected, "included": [item["document"] for item in documents],
-                      "source": "preserved_markdown" if registration(job) is not None and stage == "extract_ontology" else "whole_original_reference",
+                      "source": "preserved_markdown" if registered is not None and stage == "extract_ontology" else "whole_original_reference",
                       "automatic_context_expansion": False},
             "completeness": {"complete": complete, "truncated": False, "skipped": skipped},
             "input_ready": not any(item.get("required") for item in skipped)
                 and (extraction is None or extraction["manifest"]["complete"]),
             "components": files.descriptors(components)}
-        if registration(job) is not None:
+        if registered is not None:
             from copy import deepcopy
             context = {"kind": "context_data_not_instructions", "documents": deepcopy(documents)}
             for row in context["documents"]:
@@ -187,16 +189,16 @@ def prepare(self, job_id, *, tenant, user_id, run_id, expected_job_revision, sta
             manifest["component_references"] = references
             # 큰 보존 본문은 서버가 확인한 불변 참조를 유지하고 페이지로 전달한다.
             # 일반 분석 묶음·HTTP/MCP 요청·개별 AI 프롬프트 한도는 늘리지 않는다.
-            manifest_bytes = len(capture.encoded(manifest).encode("utf-8"))
+            manifest_bytes = len(canonical_json_bytes(manifest))
             if manifest_bytes > limits.MAX_MANIFEST_BYTES:
                 # 그래프가 큰 맥락은 일반 묶음 한도 안에서 구성 파일로 한 번만 보관한다.
                 del references["data/context.json"]
-                manifest_bytes = len(capture.encoded(manifest).encode("utf-8"))
+                manifest_bytes = len(canonical_json_bytes(manifest))
             assembled_bytes = manifest_bytes + sum(item["size_bytes"] for item in manifest["components"].values())
             if assembled_bytes > limits.MAX_BUNDLE_BYTES and "data/context.json" in references:
                 manifest.update(input_mode=limits.REGISTRATION_REFERENCE_MODE,
                                 input_budget_bytes=limits.MAX_REGISTRATION_BUNDLE_BYTES)
-        revision = files.digest(capture.encoded(manifest).encode("utf-8"))
+        revision = canonical_json_hash(manifest)
         basis_details = {"analysis_basis_revision": basis_revision}
         if previous_basis is None or rebase:
             basis_details.update(analysis_basis=fixed_basis, rebase_reason=rebase_reason,
@@ -224,7 +226,8 @@ def load_locked(self, job, bundle_id, bundle_revision):
             raise ValueError()
         limits.stage_permission(manifest["stage"])
         if manifest.get("input_mode") is not None:
-            if registration(job) is None or components.get("data/registration.json") != capture.encoded(registration(job)):
+            registered = registration(job)
+            if registered is None or components.get("data/registration.json") != capture.encoded(registered):
                 raise ValueError()
         if not linked(job, "input_prepared", bundle_id=bundle_id, bundle_revision=bundle_revision):
             raise limits.InputConflictError("input_pending_reconcile", bundle_id=bundle_id)

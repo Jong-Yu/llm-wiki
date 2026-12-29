@@ -99,6 +99,7 @@ const questionServerSchema = z.object({
   human_approval: z.literal(false),
   server_ai_executed: z.literal(false),
 });
+const eventIdSchema = z.object({ id });
 const answerEventSchema = z.object({
   id,
   role: z.literal('assistant'),
@@ -217,15 +218,18 @@ export function projectQuestionAnswers(
   const answers: QuestionAnswer[] = [];
   for (const receipt of detail.receipts) {
     if (receipt.saved !== true || !receipt.receipt) continue;
+    const answerId = receipt.receipt.answer_turn_id;
+    // 긴 대화의 다른 답변과 인용까지 검사하지 않도록 영수증이 가리키는 이벤트만 자세히 봅니다.
     const event = conversation.events
-      .map((raw: unknown): z.infer<typeof answerEventSchema> | null => {
-        const parsed = answerEventSchema.safeParse(raw);
-        return parsed.success ? parsed.data : null;
-      })
-      .find(
-        (item: z.infer<typeof answerEventSchema> | null): boolean =>
-          item?.id === receipt.receipt?.answer_turn_id,
-      );
+      .filter(
+        (raw: unknown): boolean =>
+          eventIdSchema.safeParse(raw).data?.id === answerId,
+      )
+      .map(
+        (raw: unknown): z.infer<typeof answerEventSchema> | undefined =>
+          answerEventSchema.safeParse(raw).data,
+      )
+      .find(Boolean);
     if (
       !event ||
       event.question_run_id !== detail.id ||

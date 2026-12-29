@@ -22,6 +22,7 @@ import type {
   SourceConversionRun,
   SourceConversionResult,
 } from '@contracts/sourceConversion.contract';
+import { cliScopeArguments } from './cliScope';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import {
   apiFailure,
@@ -425,12 +426,7 @@ export class SourceConversionService {
       '-B',
       '-m',
       'tools.source_conversion_cli',
-      '--server',
-      context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-      '--tenant',
-      context.selection.tenant,
-      '--profile',
-      context.selection.profile,
+      ...cliScopeArguments(context),
       '--source-id',
       request.sourceId,
       '--source-version',
@@ -688,7 +684,9 @@ export class SourceConversionService {
 
   /** 본문 없는 현재 관측을 순서대로 보관하고 실패한 저장은 경고로 남깁니다. */
   #persist(record: StoredRun): Promise<void> {
-    const value = structuredClone(record.value);
+    // 본문 전체가 든 보고는 새 값으로만 바뀌므로 복사하지 않고 지금 보고를 그대로 가리킵니다.
+    const { report, ...progress } = record.value;
+    const value = { ...structuredClone(progress), report };
     record.persistence = record.persistence
       .then(async (): Promise<void> => {
         if (record.taskId && !record.interruptedAfter)
@@ -720,7 +718,9 @@ export class SourceConversionService {
     execution: PrivateExecution,
   ): void {
     const decoder = new StringDecoder('utf8');
-    let buffer = '';
+    // 끝나지 않은 한 줄의 조각들. 큰 보고를 받을 때마다 앞부분을 다시 훑지 않도록 줄이 끝난 뒤 잇습니다.
+    let pending: string[] = [];
+    let buffered = 0;
     let terminal = false;
     let invalid = false;
     /** 한 완성 이벤트를 검사한 뒤 현재 실행 상태에 반영합니다. */
@@ -789,21 +789,28 @@ export class SourceConversionService {
     };
     child.stdout?.on('data', (chunk: Buffer): void => {
       if (invalid) return;
-      buffer += decoder.write(chunk);
+      const text = decoder.write(chunk);
       // 보존한 20 MiB 전체 보고의 JSON escape와 진단 여유를 포함한 로컬 IPC 상한입니다.
-      if (buffer.length > 128 * 1024 * 1024) {
+      if (buffered + text.length > 128 * 1024 * 1024) {
         invalid = true;
-        buffer = '';
+        pending = [];
         record.value.diagnosticCodes = ['converter_output_limit'];
         void this.#signalCancel(record, child);
         return;
       }
-      let newline = buffer.indexOf('\n');
-      while (newline >= 0) {
-        consume(buffer.slice(0, newline));
-        buffer = buffer.slice(newline + 1);
-        newline = buffer.indexOf('\n');
+      let start = 0;
+      for (
+        let newline = text.indexOf('\n');
+        newline >= 0;
+        newline = text.indexOf('\n', start)
+      ) {
+        consume(pending.join('') + text.slice(start, newline));
+        pending = [];
+        buffered = 0;
+        start = newline + 1;
       }
+      pending.push(text.slice(start));
+      buffered += text.length - start;
     });
     const running: Running = {
       record,
@@ -817,8 +824,7 @@ export class SourceConversionService {
       });
       child.on('close', (): void => {
         running.childClosed = true;
-        buffer += decoder.end();
-        consume(buffer);
+        consume(pending.join('') + decoder.end());
         if (!terminal) {
           record.value.state = record.submitted
             ? 'report_unconfirmed'

@@ -44,6 +44,7 @@ import {
   setMembership,
 } from '../api/admin.api';
 import type { AdminError } from '../api/admin.api';
+import { adminWorkspacePath } from '../model/adminPaths';
 import { useAdminChange } from '../model/useAdminOverview';
 import {
   PERMISSION_GROUPS,
@@ -197,7 +198,7 @@ function NewWorkspaceForm({
       onBackgroundCreated(`${fields.displayName}(${fields.workspaceId})`);
       return;
     }
-    void navigate(`/admin?workspace=${encodeURIComponent(fields.workspaceId)}`);
+    void navigate(adminWorkspacePath(fields.workspaceId));
   };
   return (
     <form

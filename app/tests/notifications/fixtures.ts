@@ -3,6 +3,11 @@ import {
   notificationLocation,
   notificationLocationKey,
 } from '@contracts/notifications.contract';
+import { registrationPreviewSchema } from '@contracts/analysis.contract';
+import type {
+  RegistrationPreviewRequest,
+  RegistrationPreviewResult,
+} from '@contracts/analysis.contract';
 import type {
   RegistrationDraftsBridge,
   RegistrationDraftGetRequest,
@@ -71,7 +76,9 @@ const actor = {
 const access = { ...actor, policy_revision: fixtureRevision };
 const now = '2026-11-24T05:00:00Z';
 const key = 'wiki-isolated-server-notifications';
+let updates: unknown[] = [];
 type FixtureState = {
+  bases: Array<string | null>;
   detail: Detail;
   items: NotificationItem[];
   revision: number;
@@ -193,6 +200,7 @@ function initial(): FixtureState {
     detail,
     items,
     revision: 1,
+    bases: [],
     ready: true,
     deny: false,
     calls: {},
@@ -680,6 +688,7 @@ const bridge: NotificationsBridge = {
     request: NotificationContinueRequest,
   ): Promise<Awaited<ReturnType<NotificationsBridge['continue']>>> => {
     enter('continue', request);
+    (state.bases ??= []).push(request.baseRevision ?? null);
     if (state.deny) return denied;
     if (replayedMutation(request))
       return {
@@ -852,10 +861,30 @@ export function installNotifications(): void {
   installFixtureBridge();
   if (!window.wiki) throw new Error('Missing fixture bridge');
   Object.defineProperty(window.wiki, 'notifications', { value: bridge });
+  // 저장할 문서가 이미 있을 때의 비교만 합성하고 화면과 제출 순서는 제품 코드를 그대로 씁니다.
+  Object.defineProperty(window.wiki, 'analysis', {
+    value: {
+      ...window.wiki.analysis,
+      previewRegistration: async (
+        request: RegistrationPreviewRequest,
+      ): Promise<RegistrationPreviewResult> => ({
+        ok: true,
+        data: registrationPreviewSchema.parse(
+          updates.shift() ?? {
+            status: 'new',
+            document: request.targetDocument,
+          },
+        ),
+      }),
+    },
+  });
   Object.defineProperty(window.wiki, 'registrationDrafts', {
     value: draftBridge,
   });
   Reflect.set(window, '__notifications', {
+    updates: (values: unknown[]): void => {
+      updates = values;
+    },
     snapshot: (): FixtureState => structuredClone(state),
     reset: (): void => {
       state = initial();

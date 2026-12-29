@@ -75,7 +75,7 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
     def publish_version_one(self, basis):
         """0.8.x까지 쓰던, 묶음마다 구성 파일을 모두 가진 형식을 그대로 만든다."""
         raw = canonical_json_bytes(basis)
-        reference, text = self.store._reference(basis), raw.decode("utf-8")
+        reference, text = self.store._reference(basis, sha256(raw).hexdigest()), raw.decode("utf-8")
         size = module._PART_CHARACTERS
         components = {f"part-{index:04d}": text[start:start + size]
             for index, start in enumerate(range(0, len(text), size))}

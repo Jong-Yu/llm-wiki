@@ -317,3 +317,17 @@ export const ontologyGlossaryCardSchema = z.strictObject({
   access,
 });
 export type OntologyGlossaryCard = z.infer<typeof ontologyGlossaryCardSchema>;
+
+/** 요청한 문서·개체·판본의 카드이고 인용도 그 원문 판본에서 나왔는지 봅니다. */
+export function matchesGlossaryInput(
+  card: OntologyGlossaryCard,
+  input: OntologyGlossaryInput,
+): boolean {
+  return (
+    card.document.document === input.document &&
+    card.entity.id === input.entity_id &&
+    card.document.state_revision === input.expected_state_revision &&
+    (card.source_passage === null ||
+      card.source_passage.source_revision === card.document.source_revision)
+  );
+}

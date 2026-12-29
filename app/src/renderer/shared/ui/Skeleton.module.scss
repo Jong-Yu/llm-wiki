@@ -11,10 +11,6 @@
   border-radius: var(--wiki-radius-6);
   background: var(--wiki-color-ui-muted);
   animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-  &[data-shape='icon'] {
-    width: var(--wiki-space-16);
-    height: var(--wiki-space-16);
-  }
   &[data-shape='title'] {
     width: 34%;
     height: 14px;
@@ -30,14 +26,6 @@
   &[data-shape='bar'] {
     width: 100%;
     height: 14px;
-  }
-  &[data-shape='heading'] {
-    width: 40%;
-    height: 24px;
-  }
-  &[data-shape='line'] {
-    width: 40%;
-    height: var(--wiki-space-16);
   }
 }
 .text {

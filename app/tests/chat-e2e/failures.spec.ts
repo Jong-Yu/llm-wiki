@@ -76,14 +76,11 @@ test.describe('AI 실행 실패', () => {
   }
 
   test('답변 다시 시도는 사용자가 누를 때만 한 번 더 실행한다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     seedWiki,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await seedWiki();
     await ask(page, '센서 경고 온도 조건은? #도구호출');
     await expect(failure(page)).toBeVisible();
@@ -97,13 +94,10 @@ test.describe('AI 실행 실패', () => {
   });
 
   test('실패 뒤에도 새 질문을 보내면 정상 답변을 받는다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     seedWiki,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await seedWiki();
     await ask(page, '첫 질문 #로그인실패');
     await expect(failure(page)).toBeVisible();
@@ -146,14 +140,11 @@ test.describe('AI 실행 실패', () => {
   });
 
   test('서버 연결이 끊기면 상태를 안내하고 질문을 잃지 않는다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     server,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await expect(composer(page)).toBeEnabled();
     await shot(page, '서버-연결-정상');
     await server.stop();

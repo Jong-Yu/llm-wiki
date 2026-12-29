@@ -13,6 +13,7 @@ LINE_SHAPES = {"line", "straightConnector1", "bentConnector2", "bentConnector3",
                "bentConnector5", "curvedConnector2", "curvedConnector3", "curvedConnector4", "curvedConnector5"}
 # 선 끝이 상자 테두리에서 이만큼(슬라이드 짧은 변 대비) 떨어져 있어도 그 상자에 닿은 것으로 본다.
 TOLERANCE = .03
+MAX_REVIEW_RATIO = .3    # 끝을 못 찾은 연결·이름 없는 상자가 연결의 이 비율을 넘으면 본문에 붙이지 않는다.
 MAX_LABEL = 60
 
 
@@ -201,28 +202,10 @@ def relation_lines(nodes, lines, size, *, position_of=None):
     page_area = width * height
     shapes = [node for node in nodes if not node["label_box"]]
     labels = [node for node in nodes if node["label_box"]]
-    by_id = {}
-    for node in shapes:
-        by_id.setdefault(node["id"], []).append(node)
     edges, estimated, unresolved = [], 0, 0
     for line in lines:
-        ends, how = [], []
-        if "nodes" in line:
-            # PDF 트리 선·PPTX 이어 붙인 선처럼 미리 끝을 정한 연결. 끝을 정한 방법을 함께 받을 수 있다.
-            ends, how = list(line["nodes"]), list(line.get("how", ("position", "position")))
-        for reference, point in (() if "nodes" in line else (
-                (line["start_ref"], line["ends"][0] if line["ends"] else None),
-                (line["end_ref"], line["ends"][1] if line["ends"] else None))):
-            if reference is not None:
-                matches = by_id.get(reference, [])
-                ends.append(matches[0] if len(matches) == 1 else None)
-                how.append("file")
-            elif point is not None:
-                ends.append(_touching(point, shapes, tolerance, page_area))
-                how.append("position")
-            else:
-                ends.append(None)
-                how.append("none")
+        # 양 끝 상자는 형식별 함수가 미리 찾아 준다. PDF는 모두 위치로 찾으므로 방법을 따로 적지 않는다.
+        ends, how = list(line["nodes"]), list(line.get("how", ("position", "position")))
         if "file" not in how and line["ends"]:
             (x0, y0), (x1, y1) = line["ends"]
             inside = [node for node in shapes if node["box"][0] - 1 <= min(x0, x1) and max(x0, x1) <= node["box"][2] + 1
@@ -315,7 +298,7 @@ def relation_lines(nodes, lines, size, *, position_of=None):
     return output, estimated, unresolved
 
 
-def review_status(block, unresolved, max_review_ratio=.3):
+def review_status(block, unresolved):
     """관계 묶음을 본문에 붙일지("added") AI 해석 후보로 남길지("review") 정한다. PDF·PPTX 공통 기준이다.
 
     끝을 못 찾은 연결과 이름 없는 상자가 각각 연결의 30% 이하일 때만 붙인다.
@@ -327,7 +310,7 @@ def review_status(block, unresolved, max_review_ratio=.3):
     if not edges:
         return None
     unnamed = sum(line.count("이름 없는 도형") for line in edges)
-    if unresolved > len(edges) * max_review_ratio or unnamed > len(edges) * max_review_ratio:
+    if unresolved > len(edges) * MAX_REVIEW_RATIO or unnamed > len(edges) * MAX_REVIEW_RATIO:
         return "review"
     return "added"
 
@@ -541,7 +524,7 @@ def _merge_pieces(group) -> list:
     pieces, terminals, lines = [line for line, _ in group], _terminals(group), []
     first_ends = pieces[0]["ends"]
     base = {"id": pieces[0]["id"], "text": " ".join(piece["text"] for piece in pieces if piece["text"]),
-            "start_ref": None, "end_ref": None, "dash": next((piece["dash"] for piece in pieces if piece["dash"]), None),
+            "dash": next((piece["dash"] for piece in pieces if piece["dash"]), None),
             "label_points": [(((piece["ends"][0][0] + piece["ends"][1][0]) / 2, (piece["ends"][0][1] + piece["ends"][1][1]) / 2),
                               math.dist(*piece["ends"])) for piece in pieces if piece["ends"] is not None]}
 
@@ -720,7 +703,7 @@ def _head_side(points, starts, ends, length):
 
 def pdf_shapes(page, textpage, pdfium_c, ctypes):
     """쪽의 상자(사각형+안쪽 글자)와 선(양 끝·화살촉)을 모은다. 좌표는 PDF 좌표(아래가 0)다."""
-    boxes, lines, heads = {}, [], []
+    boxes, rounded, lines, heads = {}, [], [], []
     for item in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_PATH,)):
         points, starts = _pdf_points(item, pdfium_c, ctypes)
         if len(points) < 2:
@@ -731,14 +714,16 @@ def pdf_shapes(page, textpage, pdfium_c, ctypes):
             if box[2] - box[0] >= PDF_MIN_BOX and box[3] - box[1] >= PDF_MIN_BOX:
                 boxes[tuple(round(value) for value in box)] = box
             continue
-        ends, length = _axis(points)
         left, bottom, right, top = item.get_bounds()
+        if len(starts) == 1 and len(points) > 5 and min(right - left, top - bottom) > 40:
+            rounded.append((left, bottom, right, top))
         if (min(right - left, top - bottom) >= PDF_MIN_BOX and len(points) > 4 and _stroked(item, pdfium_c, ctypes)
                 and _closed(item, pdfium_c, points, starts)):
             # 테두리가 있는 둥근 모서리 상자·원·원통은 크기가 작아도 상자다(선으로 잘못 보면 모서리가 연결 끝이 된다).
             # 테두리 없이 칠만 한 도형(알약 모양 이름표·아이콘)은 상자로 보지 않는다.
             boxes.setdefault((round(left), round(bottom), round(right), round(top)), (left, bottom, right, top))
             continue
+        ends, length = _axis(points)
         if length < PDF_MIN_BOX:
             heads.append(points)                   # 따로 저장된 작은 화살촉 후보
             continue
@@ -746,11 +731,8 @@ def pdf_shapes(page, textpage, pdfium_c, ctypes):
             continue                               # 선이 아닌 큰 도형(둥근 경계 등)은 아래에서 상자로 본다
         lines.append({"points": points, "starts": starts, "ends": ends, "length": length})
     # 둥근 모서리 경계처럼 점이 많은 닫힌 도형도 경계 상자로 쓴다.
-    for item in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_PATH,)):
-        points, starts = _pdf_points(item, pdfium_c, ctypes)
-        left, bottom, right, top = item.get_bounds()
-        if len(starts) == 1 and len(points) > 5 and min(right - left, top - bottom) > 40:
-            boxes.setdefault((round(left), round(bottom), round(right), round(top)), (left, bottom, right, top))
+    for box in rounded:
+        boxes.setdefault(tuple(round(value) for value in box), box)
     # 아이콘·화면 캡처 같은 그림도 화살표가 닿는 상자로 본다. 쪽 절반 이상을 덮는 배경 그림은 뺀다.
     width, height = page.get_size()
     for item in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,)):
@@ -771,7 +753,7 @@ def pdf_shapes(page, textpage, pdfium_c, ctypes):
             elif math.dist(center, line["ends"][1]) <= 6:
                 tail = True
         result.append({"id": None, "text": "", "ends": line["ends"], "head": "arrow" if head else None,
-                       "tail": "arrow" if tail else None, "start_ref": None, "end_ref": None, "dash": None})
+                       "tail": "arrow" if tail else None, "dash": None})
     return nodes, result
 
 
@@ -907,20 +889,12 @@ def pdf_relation_lines(nodes, lines, size, *, position_of=None):
     tolerance = min(width, height) * TOLERANCE
     page_area = width * height
     shapes = [node for node in nodes if not node["label_box"]]
-
-    def segment_distance(point, line):
-        (x0, y0), (x1, y1) = line["ends"]
-        dx, dy = x1 - x0, y1 - y0
-        if dx == dy == 0:
-            return math.dist(point, (x0, y0))
-        t = max(0.0, min(1.0, ((point[0] - x0) * dx + (point[1] - y0) * dy) / (dx * dx + dy * dy)))
-        return math.dist(point, (x0 + t * dx, y0 + t * dy))
     plain = [line for line in lines if line["head"] is None and line["tail"] is None]
     touches = {id(line): [_touching(point, shapes, tolerance, page_area) for point in line["ends"]] for line in plain}
     seen = set()
     chained = []
     for line in lines:
-        if line in plain:
+        if line["head"] is None and line["tail"] is None:
             continue
         found = [_touching(point, shapes, tolerance, page_area) for point in line["ends"]]
         for index, point in enumerate(line["ends"]):
@@ -936,7 +910,7 @@ def pdf_relation_lines(nodes, lines, size, *, position_of=None):
                 near = 0 if math.dist(point, step["ends"][0]) <= math.dist(point, step["ends"][1]) else 1
                 point = step["ends"][1 - near]
                 found[index] = touches[id(step)][1 - near]
-        chained.append({**line, "nodes": tuple(found)} if any(found) else line)
+        chained.append({**line, "nodes": tuple(found)})
     groups = []
     for line in plain:
         if id(line) in seen:
@@ -950,12 +924,12 @@ def pdf_relation_lines(nodes, lines, size, *, position_of=None):
                 if touches[id(current)][index] is not None:
                     continue
                 for other in plain:
-                    if id(other) not in seen and segment_distance(point, other) <= 2.0:
+                    if id(other) not in seen and _segment_distance(point, other["ends"]) <= 2.0:
                         seen.add(id(other))
                         queue.append(other)
             for other in plain:
                 # 다른 선의 끝이 이 선에 닿은 경우(가지가 줄기에 붙은 경우)도 묶는다.
-                if id(other) not in seen and any(touches[id(other)][i] is None and segment_distance(point, current) <= 2.0
+                if id(other) not in seen and any(touches[id(other)][i] is None and _segment_distance(point, current["ends"]) <= 2.0
                                                  for i, point in enumerate(other["ends"])):
                     seen.add(id(other))
                     queue.append(other)
@@ -963,7 +937,7 @@ def pdf_relation_lines(nodes, lines, size, *, position_of=None):
     merged = chained
     for group in groups:
         if len(group) == 1:
-            merged.append(group[0])
+            merged.append({**group[0], "nodes": touches[id(group[0])]})
             continue
         touched = []
         for line in group:
@@ -984,11 +958,11 @@ def pdf_relation_lines(nodes, lines, size, *, position_of=None):
                 elif node is not root:
                     merged.append({**group[0], "nodes": (root, node)})
         else:
-            merged.extend(group)
+            merged.extend({**line, "nodes": touches[id(line)]} for line in group)
     return relation_lines(nodes, merged, size, position_of=position_of)
 
 
-def pdf_page_relations(document, index, *, max_review_ratio=.3, tables=()):
+def pdf_page_relations(document, index, *, tables=()):
     """PDF 한 쪽의 관계 정리 묶음(문자열)과 상태("added"/"review"/None)를 돌려준다.
 
     연결이 하나 이상이고 끝을 못 찾은 연결·이름 없는 상자가 각각 연결의 30% 이하일 때만 본문에 붙일 묶음을 준다.
@@ -1012,7 +986,7 @@ def pdf_page_relations(document, index, *, max_review_ratio=.3, tables=()):
             textpage.close()
     finally:
         page.close()
-    status = review_status(block, unresolved, max_review_ratio)
+    status = review_status(block, unresolved)
     if status != "added":
         return None, status
     return "[도식 관계 · PDF에는 연결 정보가 없어 선과 상자의 위치로 추정함]\n" + "\n".join(block), "added"

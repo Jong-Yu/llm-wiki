@@ -18,12 +18,9 @@ async function includeWeb(page: Page): Promise<void> {
 
 test.describe('선택한 외부 웹 근거', () => {
   test('기본은 해제이며 지구본만 눌러 웹 검색을 켜고 끈다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     const toggle = page.getByRole('button', { name: '웹 검색', exact: true });
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     await expect(
@@ -60,13 +57,10 @@ test.describe('선택한 외부 웹 근거', () => {
   });
 
   test('웹 근거를 보관하고 켜진 대화의 다음 질문도 검색하며 끄면 검색하지 않는다', async ({
-    launch,
+    chatPage: page,
     app,
-    openChat,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     const content = '발췌 문장입니다. 센서 운영 지침의 외부 의견을 확인합니다.';
     const web = {
       query: '공개 센서 운영 지침',
@@ -168,14 +162,11 @@ test.describe('선택한 외부 웹 근거', () => {
   });
 
   test('근거가 부족한 답 아래에서 한 번만 웹을 켜고 다시 묻는다', async ({
-    launch,
+    chatPage: page,
     app,
-    openChat,
     seedWiki,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await seedWiki();
     const content = '외부 자료의 경고 해제 조건 발췌입니다.';
     await app().evaluate(
@@ -247,14 +238,11 @@ test.describe('선택한 외부 웹 근거', () => {
   });
 
   test('웹 조회 실패를 보관하고 내부 근거로 답변을 계속한다', async ({
-    launch,
+    chatPage: page,
     app,
-    openChat,
     seedWiki,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await seedWiki();
     await app().evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('question-runs:web-search');
@@ -285,12 +273,9 @@ test.describe('선택한 외부 웹 근거', () => {
   });
 
   test('간결한 대화 목록에서 긴 제목과 작성 중 질문을 보존한다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '센서 알림 기준을 정리해 줘 #정상');
     await answered(page);
     await newConversation(page);

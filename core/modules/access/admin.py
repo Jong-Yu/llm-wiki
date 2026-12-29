@@ -16,7 +16,7 @@ import logging
 from core.common.json_codec import canonical_json_bytes
 from core.modules.access.auth import AuthError, _publish, _read_private, _sync_directory
 from core.modules.access.policy import (
-    MAX_POLICY_BYTES, _PERMISSIONS, AccessDenied, PolicyError, _default_tenant, _id, _object, normalize_name,
+    MAX_POLICY_BYTES, PERMISSION_ORDER, _PERMISSIONS, AccessDenied, PolicyError, _default_tenant, _id, _object, normalize_name,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -24,8 +24,6 @@ MAX_HISTORY = 500
 MAX_REQUEST_NOTE = 500
 RENOTIFY_AFTER = timedelta(minutes=10)
 DEFAULT_PERMISSIONS = ("read",)
-PERMISSION_ORDER = ("read", "source_write", "write", "ontology_write", "ontology_review", "ontology_policy",
-                    "conversation_write", "result_write", "comparison_write")
 
 
 def _now(clock):
@@ -214,7 +212,7 @@ class AdminService:
             if len(user["memberships"]) == 1 and expected_revision == revision:
                 self._clear_request(user_id, required=True)
             before = sorted(user["memberships"].pop(workspace_id)["permissions"])
-            if user.get("default_tenant") == workspace_id or (not user["memberships"] and "default_tenant" in user):
+            if user.get("default_tenant") == workspace_id:
                 user["default_tenant"] = next(iter(sorted(user["memberships"])), None)
             return self._commit(policy, revision, expected_revision, actor,
                                 {"kind": "membership_removed", "tenant": workspace_id, "user_id": user_id, "before": before})

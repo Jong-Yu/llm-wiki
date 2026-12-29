@@ -2,6 +2,8 @@
 
 from hashlib import sha256
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -11,17 +13,18 @@ from core.modules.extraction_rules import content, files, store
 from core.modules.extraction_rules.contracts import (
     RulesetCompatibilityError, RulesetCorruptError, RulesetUnavailableError,
 )
-from core.tests.poc_analysis import test_registration as fixtures
+from core.tests.poc_access.fixtures import common_rules
 
 
 class RulesetReadCacheTests(unittest.TestCase):
     def setUp(self):
-        self.fixture = fixtures.RegistrationTest()
-        self.fixture.setUp()
-        self.addCleanup(self.fixture.doCleanups)
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        (self.root / "data" / "team").mkdir(parents=True)
+        self.registry = common_rules(self.root, "team")
         self.addCleanup(self.clear_cache)
         self.clear_cache()
-        self.registry = self.fixture.rules
         self.directory = self.registry.root / "common/v1"
 
     @staticmethod
@@ -33,8 +36,8 @@ class RulesetReadCacheTests(unittest.TestCase):
         return self.registry.read("team")
 
     def snapshot(self):
-        return {path.relative_to(self.fixture.root).as_posix(): path.read_bytes()
-                for path in self.fixture.root.rglob("*") if path.is_file()}
+        return {path.relative_to(self.root).as_posix(): path.read_bytes()
+                for path in self.root.rglob("*") if path.is_file()}
 
     def diagnostics_bytes(self, raw):
         # Only this isolated fixture is changed to model an old immutable format.

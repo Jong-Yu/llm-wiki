@@ -11,15 +11,10 @@ from uuid import uuid4
 import httpx2
 from core.common.json_codec import canonical_json_bytes
 from core.client.analysis import prepare
-from core.modules.access.policy import AccessPolicy
-from core.modules.access.auth import initialize_auth
-from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_access.fixtures import common_rules, isolated_workspace
 from core.tests.poc_analysis.test_source_line_reference import prompt_data
-from core.modules.extraction_rules.publish import publish
-from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.analysis_results.diagnostics import empty_report
 from core.runtime.application import create_application
-from core.modules.ontology.submission import build_submission_schema
 from core.modules.documents.metadata import parse_document
 from core.modules.analysis_jobs.store import JobStore
 from core.client.transport import AnalysisClientError, client_error_code, tool_call
@@ -90,21 +85,9 @@ class ClientIntegration(unittest.IsolatedAsyncioTestCase):
     async def registration_flow(self, input_view, execution_claim_id=None):
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            (root / 'data').mkdir()
-            (root / 'tenancy').mkdir()
-            config = root / 'tenancy/policy.json'
-            config.write_text(json.dumps(dict(version=1, tenants={}, users={})))
-            policy = AccessPolicy(config, root / 'data')
-            auth = initialize_auth(policy)
-            user = auth.signup('분석 사용자')
-            user = grant_test_membership(policy, user)
+            policy, auth, user = isolated_workspace(root, '분석 사용자')
             tenant = user['default_tenant']
-            schema = build_submission_schema()
-            publish(root / 'rules', tenant_root=root / 'data', ruleset_id='common', ruleset_version='v1',
-                    reason='isolated client contract', schema=schema, expected_schema=schema)
-            ref = dict(ruleset_id='common', ruleset_version='v1')
-            (root / 'rules-policy.json').write_text(json.dumps(dict(version=1, tenants={tenant: dict(default=ref, allowed=[ref], revoked=[])})))
-            rules = RulesetRegistry(root / 'rules', root / 'rules-policy.json', root / 'data', expected_schema=schema)
+            rules = common_rules(root, tenant)
             app = create_application(policy, auth=auth, rulesets=rules)
             original_client = httpx2.AsyncClient
             transport = httpx2.ASGITransport(app=app)

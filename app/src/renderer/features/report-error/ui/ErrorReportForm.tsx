@@ -23,6 +23,81 @@ type ErrorReportFormProps = {
   onReturn: (path: string) => void;
 };
 
+type ReportSentProps = {
+  receipt: string | null;
+  from: ReportFrom | null;
+  onReturn: (path: string) => void;
+  onReset: () => void;
+};
+
+/** 보고를 받은 뒤의 접수 번호와 다음 행동입니다. */
+function ReportSent({
+  receipt,
+  from,
+  onReturn,
+  onReset,
+}: ReportSentProps): JSX.Element {
+  return (
+    <div
+      role="status"
+      className="mx-auto grid w-full max-w-form place-items-center gap-3 py-16 text-center"
+    >
+      <span className="flex size-12 items-center justify-center rounded-full bg-success-soft">
+        <CheckIcon className="size-6 text-success" />
+      </span>
+      <h2 className="m-0 text-xl font-semibold">보고했습니다</h2>
+      {receipt ? (
+        <p className="m-0 text-sm text-muted-foreground">
+          접수 번호 {shortReceipt(receipt)} · 답이 오면 할 일 › 소식에 알려
+          드립니다.
+        </p>
+      ) : null}
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button
+          variant="outline"
+          onClick={(): void => onReturn(from?.path ?? '/documents')}
+        >
+          {from ? '원래 화면으로' : '문서 목록으로'}
+        </Button>
+        <Button variant="ghost" onClick={onReset}>
+          다른 보고 쓰기
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const sendLabels = {
+  send: '보고하기',
+  retry: '다시 보내기',
+  sending: '보내는 중',
+} as const;
+type SendState = keyof typeof sendLabels;
+const sendStates: readonly SendState[] = ['send', 'retry', 'sending'];
+
+/** 세 이름을 한 칸에 겹쳐 두어 보내는 동안 단추 폭이 바뀌지 않습니다. */
+function SendLabel({ current }: { current: SendState }): JSX.Element {
+  return (
+    <span className="inline-grid">
+      {sendStates.map((state: SendState): JSX.Element => (
+        <span
+          key={state}
+          className="col-start-1 row-start-1 inline-flex items-center justify-center gap-2"
+          aria-hidden={state === current ? undefined : true}
+          style={state === current ? undefined : { visibility: 'hidden' }}
+        >
+          {state === 'sending' ? (
+            <RefreshCwIcon className="animate-spin" />
+          ) : (
+            <SendIcon />
+          )}
+          {sendLabels[state]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** 오류 보고(시안 RP) — 쓴 글과 함께 보낼 정보를 보이고, 사용자가 뺄 것을 끕니다. */
 export function ErrorReportForm({
   connectionId,
@@ -54,32 +129,12 @@ export function ErrorReportForm({
 
   if (model.state === 'sent')
     return (
-      <div
-        role="status"
-        className="mx-auto grid w-full max-w-form place-items-center gap-3 py-16 text-center"
-      >
-        <span className="flex size-12 items-center justify-center rounded-full bg-success-soft">
-          <CheckIcon className="size-6 text-success" />
-        </span>
-        <h2 className="m-0 text-xl font-semibold">보고했습니다</h2>
-        {model.receipt ? (
-          <p className="m-0 text-sm text-muted-foreground">
-            접수 번호 {shortReceipt(model.receipt)} · 답이 오면 할 일 › 소식에
-            알려 드립니다.
-          </p>
-        ) : null}
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button
-            variant="outline"
-            onClick={(): void => onReturn(from?.path ?? '/documents')}
-          >
-            {from ? '원래 화면으로' : '문서 목록으로'}
-          </Button>
-          <Button variant="ghost" onClick={model.reset}>
-            다른 보고 쓰기
-          </Button>
-        </div>
-      </div>
+      <ReportSent
+        receipt={model.receipt}
+        from={from}
+        onReturn={onReturn}
+        onReset={model.reset}
+      />
     );
 
   const invalid = model.state !== 'failed' && model.error !== null;
@@ -207,39 +262,11 @@ export function ErrorReportForm({
           disabled={sending || !model.content.trim()}
           aria-busy={sending}
         >
-          {/* 세 이름을 한 칸에 겹쳐 두어 보내는 동안 단추 폭이 바뀌지 않습니다. */}
-          <span className="inline-grid">
-            {(['send', 'retry', 'sending'] as const).map(
-              (label: 'send' | 'retry' | 'sending'): JSX.Element => {
-                const shown =
-                  label ===
-                  (sending
-                    ? 'sending'
-                    : model.state === 'failed'
-                      ? 'retry'
-                      : 'send');
-                return (
-                  <span
-                    key={label}
-                    className="col-start-1 row-start-1 inline-flex items-center justify-center gap-2"
-                    aria-hidden={shown ? undefined : true}
-                    style={shown ? undefined : { visibility: 'hidden' }}
-                  >
-                    {label === 'sending' ? (
-                      <RefreshCwIcon className="animate-spin" />
-                    ) : (
-                      <SendIcon />
-                    )}
-                    {label === 'send'
-                      ? '보고하기'
-                      : label === 'retry'
-                        ? '다시 보내기'
-                        : '보내는 중'}
-                  </span>
-                );
-              },
-            )}
-          </span>
+          <SendLabel
+            current={
+              sending ? 'sending' : model.state === 'failed' ? 'retry' : 'send'
+            }
+          />
         </Button>
       </div>
     </form>

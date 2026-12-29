@@ -98,24 +98,12 @@
     }
   }
 }
-.titles,
-.row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-.titles {
-  padding: var(--wiki-space-8);
-  gap: var(--wiki-space-12);
-  background: var(--wiki-color-surface-canvas);
-  border-bottom: 1px solid var(--wiki-color-border-default);
-}
 .cell {
   display: grid;
   grid-template-columns: 2.25em minmax(0, 1fr);
   align-items: start;
   min-width: 0;
-  border-bottom: 1px solid var(--wiki-color-border-default);
-  padding-block: var(--wiki-space-4);
+  padding-block: 2px;
   code {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -168,9 +156,6 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.cell[data-side='after'] {
-  border-left: 1px solid var(--wiki-color-border-default);
-}
 .ending,
 .absent {
   color: var(--wiki-color-text-secondary);
@@ -203,25 +188,8 @@
   padding: var(--wiki-space-12);
 }
 // 시안 Diff: 한 줄 흐름으로 같은 줄은 한 번, 바뀐 줄은 삭제(−) 다음 추가(+)로 보입니다.
-.titles {
-  display: flex;
-  flex-wrap: wrap;
-}
-.row {
-  display: block;
-}
-.row[data-kind='equal'] .cell[data-side='before'],
+[data-kind='equal'] > .cell[data-side='before'],
 .cell[data-absent='true'] {
-  display: none;
-}
-.cell[data-side='after'] {
-  border-left: 0;
-}
-.cell {
-  border-bottom: 0;
-  padding-block: 2px;
-}
-.cell[data-changed='false'] .ending {
   display: none;
 }
 .cell[data-changed='true'][data-side='before'] code {

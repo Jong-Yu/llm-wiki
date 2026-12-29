@@ -6,11 +6,9 @@ from pydantic import Field, StrictStr, StrictInt
 from core.common.access import access_dict
 from core.modules.access.policy import AccessDenied, PolicyError
 from core.modules.reviews.cleanup import CleanupStore
-from core.modules.reviews.values import actor_basis
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import reconfirm, require_scope
 from core.mcp.results import _invoke, _access_error
 from core.mcp.schemas import SourceRevisionInput
-from .analysis_jobs import _job_authorizer
 
 CleanupId = Annotated[StrictStr, Field(pattern=r"^[a-f0-9]{32}$")]
 
@@ -18,23 +16,16 @@ CLEANUP_TOOLS = {"ontology_cleanup_preview", "ontology_cleanup_apply", "ontology
                  "ontology_cleanup_request", "ontology_cleanup_undo"}
 
 
-def _register_cleanup_tools(server, get_store):
+def _register_cleanup_tools(server):
     read = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
     def invoke(name, document, method, **fields):
-        scope = _authorized_scope.get()
-        if scope is None:
-            raise AccessDenied()
-        actor = access_dict(scope)
-        def recheck():
-            callback = _job_authorizer.get()
-            if callback is None or actor_basis(callback("ontology_review")) != actor_basis(actor):
-                raise AccessDenied()
+        scope = require_scope()
+        store = scope.store
         if method in {"apply", "undo"}:
-            fields["before_commit"] = recheck
-        store = get_store()
+            fields["before_commit"] = lambda: reconfirm(scope, "ontology_review")
         try:
-            return _invoke(store, name, lambda: getattr(CleanupStore(store, actor), method)(document, **fields))
+            return _invoke(store, name, lambda: getattr(CleanupStore(store, access_dict(scope)), method)(document, **fields))
         except AccessDenied:
             return _access_error("access_denied")
         except PolicyError:

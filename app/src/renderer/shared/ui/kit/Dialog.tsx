@@ -12,7 +12,6 @@ export function Dialog(
 }
 
 type DialogContentProps = ComponentProps<typeof DialogPrimitive.Content> & {
-  container?: HTMLElement | null;
   /** 오른쪽 위 닫기 단추를 숨깁니다. */
   hideClose?: boolean;
 };
@@ -20,12 +19,11 @@ type DialogContentProps = ComponentProps<typeof DialogPrimitive.Content> & {
 export function DialogContent({
   className,
   children,
-  container,
   hideClose = false,
   ...props
 }: DialogContentProps): JSX.Element {
   return (
-    <DialogPrimitive.Portal container={usePortalContainer(container)}>
+    <DialogPrimitive.Portal container={usePortalContainer()}>
       <DialogPrimitive.Overlay
         data-slot="dialog-overlay"
         className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"

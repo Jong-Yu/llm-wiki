@@ -76,14 +76,14 @@ try {
 }
 const result = await researchPublicWeb(
   runtime,
-  'public topic',
+  { query: 'public topic' },
   new AbortController().signal,
 );
 assert.equal(result.web.status, 'complete');
 assert.match(result.web.sources[0]?.content ?? '', /한글과 이모지 😀/u);
 const unicode = await researchPublicWeb(
   runtime,
-  'unicode-limit',
+  { query: 'unicode-limit' },
   new AbortController().signal,
 );
 assert.equal(unicode.web.status, 'complete');
@@ -109,14 +109,14 @@ assert.deepEqual(failedQuestion.web.warnings, [
 for (const query of ['corrupt', 'private', 'mismatch', 'duplicate']) {
   const rejected = await researchPublicWeb(
     runtime,
-    query,
+    { query },
     new AbortController().signal,
   );
   assert.equal(rejected.web.status, 'unavailable', query);
   assert.deepEqual(rejected.web.sources, []);
 }
 const abort = new AbortController();
-const interrupted = researchPublicWeb(runtime, 'waiting', abort.signal);
+const interrupted = researchPublicWeb(runtime, { query: 'waiting' }, abort.signal);
 const timer = setTimeout((): void => abort.abort(), 200);
 try {
   await assert.rejects(interrupted, /scope_changed/u);

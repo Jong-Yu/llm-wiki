@@ -28,7 +28,6 @@ from core.common.read_metrics import increment, span
 from uuid import uuid4
 
 
-from core.paths import DEFAULT_DATA_DIR
 # 문서당 크기 한도는 없다(D-141). None이면 저장·읽기·이력에서 크기를 막지 않는다. 요청 본문(HTTP·MCP 8 MiB),
 # 응답, AI 입력, 요청당 읽기 예산 같은 다른 경계의 한도는 각 모듈에 그대로 있다.
 MAX_DOCUMENT_BYTES = None
@@ -67,6 +66,11 @@ class SaveResult:
 class _StagedFile:
     path: Path
     consumed: bool = False
+
+    def replace(self, target):
+        """대상을 이 파일로 원자 교체한다. 성공하면 임시 이름이 사라지므로 정리하지 않는다."""
+        os.replace(self.path, target)
+        self.consumed = True
 
 
 class DocumentTooLargeError(ValueError):
@@ -111,12 +115,29 @@ class StorageBusyError(TimeoutError):
         )
 
 
+def lock_exclusive(descriptor, timeout_seconds):
+    """제한 시간까지 배타 잠금을 기다린다. 제한 시간이 0이어도 한 번은 시도하고, 파일을 닫는 일은 호출자가 맡는다."""
+    # 시스템 시계가 보정돼도 경과 시간용 시계로 대기 시간을 제한한다.
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError as error:
+            if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise StorageBusyError(timeout_seconds) from error
+            time.sleep(min(0.05, remaining))
+
+
 class WikiStore:
     """본문 읽기와 보존 저장의 공용 진입점. 쓰기는 반드시 save()를 사용한다."""
 
     def __init__(
         self,
-        data_dir: Union[str, Path] = DEFAULT_DATA_DIR,
+        data_dir: Union[str, Path],
         *,
         lock_timeout_seconds: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
         tracked_reads: bool = False,
@@ -147,14 +168,14 @@ class WikiStore:
     def read(self, document: str) -> DocumentSnapshot:
         """Read content and revision together, preserving original line endings."""
         # 파일의 원래 바이트를 한 번 읽어 본문과 내용 지문을 함께 반환한다. 두 값을 따로 읽으면 수정 사이에 버전이 어긋날 수 있다.
-        raw = self._read_document(self._document_path(self.wiki_dir, document), document)
+        raw = self._read_document(self._document_path(self.wiki_dir, document))
         return DocumentSnapshot(content=raw.decode("utf-8"), revision=self._revision(raw))
 
     def save(
         self, document: str, content: str, *, expected_revision: Optional[str],
         before_commit=None, actor=None, origin=None, reason=None, _observe_saved=None,
     ) -> SaveResult:
-        """Save bounded UTF-8 text and return its committed result.
+        """Save UTF-8 text and return its committed result.
 
         expected_revision is required: None means create only; updates must use
         the revision returned with the content they were based on. A mismatch
@@ -179,13 +200,7 @@ class WikiStore:
         if expected_revision is not None and not isinstance(expected_revision, str):
             raise TypeError("expected_revision must be a string or None")
         self._document_path(self.wiki_dir, document)
-        # Each valid UTF-8 character takes at least one byte. When a limit is
-        # configured, reject enormous strings before allocating an encoded copy.
-        if MAX_DOCUMENT_BYTES is not None and len(content) > MAX_DOCUMENT_BYTES:
-            raise DocumentTooLargeError(document, len(content))
         encoded = content.encode("utf-8")
-        if MAX_DOCUMENT_BYTES is not None and len(encoded) > MAX_DOCUMENT_BYTES:
-            raise DocumentTooLargeError(document, len(encoded))
         revision = self._revision(encoded)
         cleanup_failures: List[CleanupFailure] = []
         from . import changes
@@ -201,7 +216,7 @@ class WikiStore:
                     # 삭제된 경로를 분석 재시도나 신규 저장으로 부활시키지 않는다.
                     raise RevisionConflictError(document, expected_revision, None)
                 try:
-                    previous = self._read_document(target, document)
+                    previous = self._read_document(target)
                 except FileNotFoundError:
                     previous = None
 
@@ -235,9 +250,7 @@ class WikiStore:
                     changes.begin(self, document, ledger, current_revision, revision, version,
                                   actor, origin, reason, cleanup_failures)
                     if previous is not None:
-                        os.replace(staged.path, target)
-                        # replace() consumed this name; there is nothing to unlink.
-                        staged.consumed = True
+                        staged.replace(target)
                     else:
                         # Publish without overwriting a file created outside our lock.
                         os.link(staged.path, target)
@@ -290,14 +303,10 @@ class WikiStore:
                 raise DocumentMetadataError("The fixed original version is not registered")
 
     @staticmethod
-    def _read_document(path: Path, document: str) -> bytes:
-        # One bounded read also catches growth without trusting a prior stat().
+    def _read_document(path: Path) -> bytes:
         increment("canonical_reads")
         with span("canonical_read"), path.open("rb") as stream:
-            raw = stream.read() if MAX_DOCUMENT_BYTES is None else stream.read(MAX_DOCUMENT_BYTES + 1)
-        if MAX_DOCUMENT_BYTES is not None and len(raw) > MAX_DOCUMENT_BYTES:
-            raise DocumentTooLargeError(document, len(raw))
-        return raw
+            return stream.read()
 
     @staticmethod
     def _revision(content: bytes) -> str:
@@ -393,22 +402,8 @@ class WikiStore:
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise ValueError("storage lock must be a regular file")
-            # Nonblocking attempts keep lock contention bounded without changing
-            # the critical section. A zero timeout still makes one attempt.
             with span("lock_wait"):
-                deadline = time.monotonic() + self.lock_timeout_seconds
-                while True:
-                    try:
-                        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except OSError as error:
-                        if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
-                            raise
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0:
-                            raise StorageBusyError(self.lock_timeout_seconds) from error
-                        time.sleep(min(0.05, remaining))
-                    else:
-                        break
+                lock_exclusive(descriptor, self.lock_timeout_seconds)
             with bind_lock(self, "wiki", descriptor), span("lock_hold"):
                 yield
         finally:

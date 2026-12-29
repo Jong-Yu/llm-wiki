@@ -11,7 +11,6 @@ An unrecognized or damaged existing database is preserved, never replaced.
 """
 
 from contextlib import contextmanager
-from functools import wraps
 from hashlib import sha256
 import json
 import os
@@ -62,16 +61,6 @@ def _sql_reason(error):
     if code in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
         return "corrupt"
     return "io"
-
-
-def _measured(stage):
-    def decorate(function):
-        @wraps(function)
-        def call(*args, **kwargs):
-            with span(stage):
-                return function(*args, **kwargs)
-        return call
-    return decorate
 
 
 def _text(value, label, *, nonempty=False):
@@ -268,7 +257,7 @@ class CanonicalReadIndex:
             "state=excluded.state, created_at=excluded.created_at, revision=excluded.revision, owner=excluded.owner",
             (namespace, scope, key, signature, encoded, sha256(encoded.encode("utf-8")).hexdigest(), *normalized))
 
-    @_measured("index_sync")
+    @span("index_sync")
     def sync(self, namespace, scope, entries, loader):
         """Atomically match one scope; load only added/changed signatures.
 
@@ -300,7 +289,7 @@ class CanonicalReadIndex:
             for key in previous.keys() - current.keys():
                 self._execute("DELETE FROM read_index_rows WHERE namespace=? AND scope=? AND key=?", (namespace, scope, key))
 
-    @_measured("index_lookup")
+    @span("index_lookup")
     def get(self, namespace, scope, key, signature, loader):
         """Read one summary or atomically load and commit its new signature."""
         self._scope(namespace, scope)
@@ -338,7 +327,7 @@ class CanonicalReadIndex:
                 self._verified_scope = stamp
             return self._all(statement, parameters)
 
-    @_measured("index_lookup")
+    @span("index_lookup")
     def lookup(self, namespace, scope, keys=None, *, filters=None):
         """Read signatures and summaries from one scope in one snapshot.
 
@@ -412,7 +401,7 @@ class CanonicalReadIndex:
             extra += " AND (" + " OR ".join(conditions) + ")"
         return extra, parameters
 
-    @_measured("index_sync")
+    @span("index_sync")
     def replace_owner(self, namespace, scope, owner, entries):
         """Atomically replace one derived resource, including its manifest row.
 
@@ -435,7 +424,7 @@ class CanonicalReadIndex:
             for key, signature, payload, encoded in prepared:
                 self._put(namespace, scope, key, signature, payload, encoded)
 
-    @_measured("index_page")
+    @span("index_page")
     def count(self, namespace, scope, *, filters=None, search=None, any_filters=None):
         self._scope(namespace, scope)
         extra, parameters = self._filters(filters)
@@ -444,7 +433,7 @@ class CanonicalReadIndex:
                            [namespace, scope, *parameters, *arguments], verify=True)
         return rows[0][0]
 
-    @_measured("index_page")
+    @span("index_page")
     def page(self, namespace, scope, after=None, limit=100, reverse=False, *, filters=None,
              search=None, any_filters=None):
         """Return a SQL keyset page, ordered by the caller's stored key."""
@@ -470,7 +459,7 @@ class CanonicalReadIndex:
             verify=bool(filters or matching))
         return [(key, self._decode(payload, payload_hash)) for key, payload, payload_hash in rows]
 
-    @_measured("index_lookup")
+    @span("index_lookup")
     def values(self, namespace, scope, *, filters=None):
         """Return a scope's thin metadata where the domain needs all rows."""
         self._scope(namespace, scope)

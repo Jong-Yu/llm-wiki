@@ -543,11 +543,11 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
         before = self.tree()
         def fail(_src, _dest):
             raise OSError("injected publication failure")
-        with patch("core.modules.ontology.store.os.replace", side_effect=fail):
+        with patch("core.modules.documents.store.os.replace", side_effect=fail):
             with self.assertRaises(OSError):
                 self.generate(force_generation=True, expected_state_revision=accepted["state_revision"])
         self.assertEqual(self.tree(), before)
-        with patch("core.modules.reviews.ledger.os.replace", side_effect=fail):
+        with patch("core.modules.documents.store.os.replace", side_effect=fail):
             with self.assertRaises(OSError):
                 self.reviews.undo("a.md", event_id=accepted["event_id"], expected_state_revision=accepted["state_revision"], reason="undo", actor=ACTOR)
         self.assertEqual(self.tree(), before)
@@ -568,7 +568,7 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
 
     def test_links_ignore_front_matter_and_keep_full_file_line_numbers(self):
         text = render_document("[B](b.md)\n", title="[Wrong](wrong.md)")
-        links = list(_source_links(text))
+        links = list(_source_links(parse_document(text)))
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0][0], "b.md")
         self.assertEqual(links[0][1]["start_line"], parse_document(text).body_start_line)
@@ -633,7 +633,7 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
             self.assertEqual(retrieval["left_out"], ["documents_unreadable"])
             self.assertFalse(retrieval["complete"])
         with self.wiki._write_lock():
-            capture = ConceptCapture(self.wiki, ACTOR)
+            capture = ConceptCapture(self.wiki, actor=ACTOR)
             self.assertIsNone(capture.document("broken.md", full=False)["source"])
             with self.assertRaises(DocumentMetadataError):
                 capture.document("broken.md", root=True)
@@ -872,7 +872,7 @@ class CorrespondenceStorageTests(KnowledgeFixture, unittest.TestCase):
         undone = self.change(owner, cid, "review_undo", event_id=deferred["event_id"])
         detail = owner.query(cid)
         self.assertEqual(detail["history"][-1]["id"], undone["event_id"])
-        fallback = ConceptCapture(self.wiki, ACTOR).correspondence(cid, evaluate=False)
+        fallback = ConceptCapture(self.wiki, actor=ACTOR).correspondence(cid, evaluate=False)
         for result in (undone, detail, fallback):
             with self.subTest(evaluation=result.get("evaluation"), receipt="history" not in result):
                 self.assertEqual(result["source_proposal"]["event_id"], undone["event_id"])
@@ -1109,7 +1109,7 @@ class CorrespondenceStorageTests(KnowledgeFixture, unittest.TestCase):
         with self.assertRaises(CorrespondenceConflictError):
             revoked.review(cid, "defer", detail["state_revision"], "changed access")
         before = self.tree()
-        with patch("core.modules.correspondences.ledger.os.replace", side_effect=OSError("injected failure")):
+        with patch("core.modules.documents.store.os.replace", side_effect=OSError("injected failure")):
             with self.assertRaises(OSError):
                 owner.review(cid, "defer", detail["state_revision"], "test")
         self.assertEqual(self.tree(), before)

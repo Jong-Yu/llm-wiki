@@ -1,18 +1,12 @@
 /** 답변 본문(Markdown)에서 파일 카드에 보일 이름과 구성 요약을 뽑는 순수 함수입니다. */
 import type { ExportFormat } from '@contracts/fileExports.contract';
 
-import MarkdownIt, { type Token } from 'markdown-it';
+import MarkdownIt from 'markdown-it';
 import { slidesFrom } from '../../../../shared/slideOutline';
 import { outline } from '../../../../shared/markdownOutline';
 import type { OutlineBlock } from '../../../../shared/markdownOutline';
 
 const parser = new MarkdownIt({ html: false, linkify: false });
-/** 파일 추천에 쓰는 표 수는 내보내기와 같은 Markdown 표 구문에서 읽는다. */
-export function countTables(content: string): number {
-  return parser
-    .parse(content, {})
-    .filter((token: Token): boolean => token.type === 'table_open').length;
-}
 /** 첫 번째 `# 제목`입니다. 없으면 null입니다. */
 function firstHeading(markdown: string): string | null {
   const found = /^#\s+(.+?)\s*#*\s*$/m.exec(markdown);
@@ -30,6 +24,19 @@ export function answerFileTitle(markdown: string, fallback: string): string {
     .trim()
     .slice(0, 60);
   return cleaned || 'AI 답변';
+}
+
+/** 파일 이름으로 쓸 제목에서 제어 문자를 빼고 비면 기본값을 씁니다. */
+export function downloadTitle(title: string): string {
+  const cleaned = Array.from(title)
+    .filter((character: string): boolean => {
+      const code = character.charCodeAt(0);
+      return code >= 32 && code !== 127;
+    })
+    .join('')
+    .trim()
+    .slice(0, 200);
+  return cleaned && cleaned !== '새 대화' ? cleaned : 'AI 답변';
 }
 
 /** "표 1개 · 슬라이드 5장"처럼 형식에 맞는 구성 요약입니다. 근거 문서 수는 호출자가 덧붙입니다. */

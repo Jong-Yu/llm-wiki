@@ -14,21 +14,17 @@ from uuid import uuid4
 import httpx2
 from core.client.analysis import prepare
 from core.client.ai import assembly, draft_validation, workflow
+from core.client.ai.lease import LeaseKeeper
 from core.client.ai.observations import reported_usage
 from core.client.inputs import receive_input
 from core.client.transport import AnalysisClientError, client_error_code, tool_call
 from core.common.json_codec import canonical_json_bytes
-from core.modules.access.auth import initialize_auth
-from core.modules.access.policy import AccessPolicy
 from core.modules.analysis_results.contracts import ResultError
 from core.modules.analysis_results.diagnostics import empty_report
-from core.modules.extraction_rules.publish import publish
-from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.ontology.store import OntologyStore
 from core.runtime.application import create_application
 from core.runtime.client_platform import private_directory, write_new
-from core.modules.ontology.submission import build_submission_schema
-from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_access.fixtures import common_rules, isolated_workspace
 from core.tests.poc_analysis.test_source_line_reference import prompt_data
 
 
@@ -140,24 +136,10 @@ def isolated_server(method):
 class DraftWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def setup_server(self):
         self.root = Path(self.stack.enter_context(TemporaryDirectory())).resolve()
-        (self.root / "data").mkdir()
-        (self.root / "tenancy").mkdir()
-        config = self.root / "tenancy/policy.json"
-        config.write_text(json.dumps({"version": 1, "tenants": {}, "users": {}}))
-        self.policy = AccessPolicy(config, self.root / "data")
-        auth = initialize_auth(self.policy)
-        self.user = auth.signup("수정 검증 사용자")
-        self.user = grant_test_membership(self.policy, self.user)
+        self.policy, auth, self.user = isolated_workspace(self.root, "수정 검증 사용자")
         self.tenant = self.user["default_tenant"]
-        schema = build_submission_schema()
-        publish(self.root / "rules", tenant_root=self.root / "data", ruleset_id="common", ruleset_version="v1",
-                reason="isolated draft workflow contract", schema=schema, expected_schema=schema)
-        ref = {"ruleset_id": "common", "ruleset_version": "v1"}
-        rule_policy = self.root / "rules-policy.json"
-        self.rule_policy = rule_policy
-        rule_policy.write_text(json.dumps({"version": 1, "tenants": {self.tenant:
-            {"default": ref, "allowed": [ref], "revoked": []}}}))
-        rules = RulesetRegistry(self.root / "rules", rule_policy, self.root / "data", expected_schema=schema)
+        rules = common_rules(self.root, self.tenant)
+        self.rule_policy = rules.policy_path
         app = create_application(self.policy, auth=auth, rulesets=rules)
         await self.stack.enter_async_context(app.router.lifespan_context(app))
         original_client = httpx2.AsyncClient
@@ -206,7 +188,7 @@ class DraftWorkflowTests(unittest.IsolatedAsyncioTestCase):
     @isolated_server
     async def test_initial_transfer_and_model_share_one_renewed_lease_per_claim(self):
         keepers = []
-        enter = workflow.LeaseKeeper.__aenter__
+        enter = LeaseKeeper.__aenter__
 
         async def track(lease):
             keepers.append(lease)
@@ -219,7 +201,7 @@ class DraftWorkflowTests(unittest.IsolatedAsyncioTestCase):
             await lease._renew()
             return await receive_input(client, **kwargs)
 
-        with patch.object(workflow.LeaseKeeper, "__aenter__", track), patch("core.client.analysis.receive_input", transfer):
+        with patch.object(LeaseKeeper, "__aenter__", track), patch("core.client.analysis.receive_input", transfer):
             with self.assertRaises(Exception) as stopped:
                 await self.execute(DraftAdapter((AnalysisClientError("synthetic_failure"),)))
             self.assertEqual(client_error_code(stopped.exception), "synthetic_failure")
@@ -246,7 +228,7 @@ class DraftWorkflowTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 interrupted.set()
 
-        with patch.object(workflow.LeaseKeeper, "_keep", fail), patch("core.client.analysis.receive_input", transfer):
+        with patch.object(LeaseKeeper, "_keep", fail), patch("core.client.analysis.receive_input", transfer):
             with self.assertRaises(Exception) as stopped:
                 await self.execute(adapter)
         self.assertEqual(client_error_code(stopped.exception), "analysis_lease_lost")
@@ -531,12 +513,12 @@ class DraftWorkflowTests(unittest.IsolatedAsyncioTestCase):
     @isolated_server
     async def test_lease_loss_after_corrective_call_stops_before_validation_or_save(self):
         adapter = DraftAdapter(("invalid", "valid"))
-        original_check = workflow.LeaseKeeper.check
+        original_check = LeaseKeeper.check
         def lose_lease(lease):
             if adapter.calls == 2:
                 raise AnalysisClientError("analysis_lease_lost")
             original_check(lease)
-        with patch.object(workflow.LeaseKeeper, "check", lose_lease):
+        with patch.object(LeaseKeeper, "check", lose_lease):
             with self.assertRaises(Exception) as stopped:
                 await self.execute(adapter)
         self.assertEqual(client_error_code(stopped.exception), "analysis_lease_lost")

@@ -6,9 +6,9 @@ import type {
   OntologySearchPage,
 } from '@contracts/ontologyExploration.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
-import { conceptKey } from '../model/buildOntologyGraph';
+import { rowKey } from '../model/explorationSeeds';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
-import type { ExplorationSeed } from '../model/useOntologyExploration';
+import type { ExplorationSeed } from '../model/ontologyMap.types';
 import {
   Check,
   ChevronDown,
@@ -48,8 +48,8 @@ type OntologySearchPanelProps = {
   onInput: (value: string) => void;
   onSubmit: () => void;
   onAdd: (concept: OntologyMapConcept) => void;
-  /** 체크한 여러 개념을 한 지도에서 함께 봅니다(시안 OE-06). 없으면 체크 칸을 두지 않습니다. */
-  onAddMany?: (concepts: OntologyMapConcept[]) => void;
+  /** 체크한 여러 개념을 한 지도에서 함께 봅니다(시안 OE-06). */
+  onAddMany: (concepts: OntologyMapConcept[]) => void;
   onMore: () => void;
   documentFilter: string | null;
   onDocument: (document: string | null) => void;
@@ -81,7 +81,13 @@ export function OntologySearchPanel(
   } = props;
   const recent = !query && !documentFilter;
   const [picked, setPicked] = useState<OntologyMapConcept[]>([]);
-  const picking = !!onAddMany && !onClose;
+  const picking = !onClose;
+  const seedKeys = new Set(
+    seeds.map((seed: ExplorationSeed): string => rowKey(seed.concept)),
+  );
+  const pickedKeys = new Set(
+    picked.map((concept: OntologyMapConcept): string => rowKey(concept)),
+  );
   const emptyStart =
     recent &&
     page?.items.length === 0 &&
@@ -90,7 +96,6 @@ export function OntologySearchPanel(
     !searching;
   // 첫 화면(사용자 결정 12-17, C안을 단순하게): 찾기 칸과 안내 칸만 두고 최근 문서 목록은 보이지 않습니다.
   const startPage = recent && !onClose;
-  const showIntroduction = startPage;
   const statusLabel = (status: string): string =>
     status === 'needs_reextraction' || status === 'stale'
       ? '다시 추출 필요'
@@ -100,16 +105,10 @@ export function OntologySearchPanel(
   /** 개념은 이름·출처·추가 상태로 구분하고 문서는 개념 목록을 엽니다(시안 OE-07). */
   function renderItem(item: OntologySearchItem): JSX.Element {
     if (item.kind === 'concept') {
-      const key = conceptKey(item.concept.document, item.concept.entity_id);
-      const added = seeds.some(
-        (seed: ExplorationSeed): boolean =>
-          conceptKey(seed.concept.document, seed.concept.entity_id) === key,
-      );
+      const key = rowKey(item.concept);
+      const added = seedKeys.has(key);
       const loading = busy.includes(key);
-      const checked = picked.some(
-        (concept: OntologyMapConcept): boolean =>
-          conceptKey(concept.document, concept.entity_id) === key,
-      );
+      const checked = pickedKeys.has(key);
       return (
         <li key={key} className={cn(picking && 'relative')}>
           {picking && (
@@ -124,8 +123,7 @@ export function OntologySearchPanel(
                       ? [...current, item.concept]
                       : current.filter(
                           (concept: OntologyMapConcept): boolean =>
-                            conceptKey(concept.document, concept.entity_id) !==
-                            key,
+                            rowKey(concept) !== key,
                         ),
                 )
               }
@@ -356,9 +354,7 @@ export function OntologySearchPanel(
             </KitButton>
           </EmptyState>
         ) : (
-          !query &&
-          !documentFilter &&
-          showIntroduction && (
+          startPage && (
             <EmptyState
               icon={NetworkIcon}
               title="어떤 개념부터 살펴볼까요?"
@@ -437,7 +433,7 @@ export function OntologySearchPanel(
                 onClick={(): void => {
                   const next = picked;
                   setPicked([]);
-                  onAddMany?.(next);
+                  onAddMany(next);
                 }}
               >
                 <MapIcon />

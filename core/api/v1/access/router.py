@@ -9,7 +9,6 @@ from core.api.errors import error_response
 from core.api.ingress import read_json_model, RequestInputError
 from core.modules.access.access_code import client_key
 from core.modules.access.auth import AuthError
-from core.modules.access.policy import PolicyError
 from anyio import to_thread
 from starlette.responses import JSONResponse
 from .schemas import AccessContext, AccessQuery, AuthRequest, AuthResult
@@ -28,9 +27,7 @@ async def _authenticate_name(request, operation):
     if request.query_params:
         raise RequestInputError(422, "invalid_argument", "Authentication endpoints do not accept query fields.")
     body = await read_json_model(request, AuthRequest, maximum=4096)
-    auth = getattr(request.app.state, "auth", None)
-    if auth is None:
-        raise PolicyError()
+    auth = request.app.state.auth
     client = client_key(request)
     wait = auth.attempts.retry_after(client)
     if wait:

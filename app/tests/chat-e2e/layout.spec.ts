@@ -109,12 +109,9 @@ test.describe('화면 크기·테마·키보드', () => {
   });
 
   test('키보드만으로 질문을 입력·전송할 수 있다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     // focus()만으로는 Electron 창에서 글자가 들어가지 않아(관찰) 실제 사용처럼 클릭해서 포커스를 준다.
     await composer(page).click();
     await page.keyboard.type('키보드 질문 #정상');
@@ -126,12 +123,15 @@ test.describe('화면 크기·테마·키보드', () => {
     await expect(composer(page)).toHaveValue('');
   });
 
-  test('옵션 메뉴(+)를 열 수 있다', async ({ launch, openChat, shot }) => {
-    const page = await launch();
-    await openChat(page);
-    await page.getByRole('button', { name: '옵션 열기' }).click();
+  test('옵션 메뉴(+)를 열 수 있다', async ({ chatPage: page, shot }) => {
+    const opener = page.getByRole('button', { name: '옵션 열기' });
+    const menu = page.getByRole('menu', { name: '질문 옵션' });
+    await opener.click();
+    await expect(menu).toBeVisible();
     await shot(page, '옵션-메뉴');
     await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
     await expect(composer(page)).toBeVisible();
   });
 });

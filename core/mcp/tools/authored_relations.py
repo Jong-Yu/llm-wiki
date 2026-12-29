@@ -10,11 +10,9 @@ from core.api.v1.reviews.schemas import EventQuery
 from core.common.access import access_dict
 from core.modules.access.policy import AccessDenied, PolicyError
 from core.modules.reviews.relations import RelationStore
-from core.modules.reviews.values import actor_basis
 from core.modules.ontology.constants import RELATION_PREDICATES
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import reconfirm, require_scope
 from core.mcp.results import _access_error, _invoke
-from .analysis_jobs import _job_authorizer
 
 AUTHORED_RELATION_TOOLS = {
     "ontology_relation_create", "ontology_relation_undo", "ontology_relation_request",
@@ -72,27 +70,21 @@ def validate_arguments(name, arguments):
     return True
 
 
-def _register_authored_relation_tools(server, get_store):
+def _register_authored_relation_tools(server):
     read = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
     def invoke(name, method, document, **fields):
-        scope = _authorized_scope.get()
-        if scope is None:
-            raise AccessDenied()
-        actor = access_dict(scope)
-        store = get_store()
+        scope = require_scope()
+        store = scope.store
 
         def recheck():
-            callback = _job_authorizer.get()
-            permission = "ontology_policy" if fields["kind"] == "policy" else "ontology_review"
-            if callback is None or actor_basis(callback(permission)) != actor_basis(actor):
-                raise AccessDenied()
+            reconfirm(scope, "ontology_policy" if fields["kind"] == "policy" else "ontology_review")
 
         try:
             if method in {"create", "undo"}:
                 recheck()
                 fields["before_commit"] = recheck
-            return _invoke(store, name, lambda: getattr(RelationStore(store, actor), method)(document, **fields))
+            return _invoke(store, name, lambda: getattr(RelationStore(store, access_dict(scope)), method)(document, **fields))
         except AccessDenied:
             return _access_error("access_denied")
         except PolicyError:

@@ -1,10 +1,9 @@
-import { waitForReady, stopProcess } from '../testRuntime.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
 import electron from 'electron';
+import { buildCheck, stopProcess, waitForReady } from '../testRuntime.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const project = resolve(appRoot, '..');
@@ -27,27 +26,10 @@ try {
     timeoutMessage: () => 'Isolated server startup timeout',
     stoppedMessage: () => serverError || 'Isolated server stopped',
   });
-  await build({
-    configFile: false,
-    root: appRoot,
-    logLevel: 'error',
-    resolve: {
-      alias: {
-        '@main': join(appRoot, 'src/main'),
-        '@contracts': join(appRoot, 'src/shared/contracts'),
-        '@renderer': join(appRoot, 'src/renderer'),
-      },
-    },
-    ssr: { noExternal: true, external: ['electron'] },
-    build: {
-      ssr: join(appRoot, 'tests/poc-ui/verify.ts'),
-      outDir: temporary,
-      emptyOutDir: false,
-      rolldownOptions: {
-        external: ['electron'],
-        output: { entryFileNames: 'verify.mjs' },
-      },
-    },
+  await buildCheck({
+    appRoot,
+    entry: 'tests/poc-ui/verify.ts',
+    outDir: temporary,
   });
   for (const phase of ['verify', 'restart']) {
     const child = spawn(electron, [join(temporary, 'verify.mjs')], {

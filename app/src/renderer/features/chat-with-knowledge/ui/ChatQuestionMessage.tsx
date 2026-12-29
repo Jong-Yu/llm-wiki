@@ -62,11 +62,7 @@ export function ChatQuestionMessage({
           {template.name ?? '삭제된 양식'}
         </small>
       )}
-      <AttachmentChips
-        items={attachments}
-        expandable
-        className={styles.bubbleChips}
-      />
+      <AttachmentChips items={attachments} expandable />
     </article>
   );
 }

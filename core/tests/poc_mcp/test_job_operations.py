@@ -11,6 +11,7 @@ from referencing.jsonschema import DRAFT202012
 
 from core.modules.analysis_jobs.store import JobStore
 from core.tests.poc_mcp.test_server_integration import ServerFixture
+from core.tests.poc_storage.fixtures import canonical_files
 
 
 class JobOperationsTests(ServerFixture):
@@ -84,9 +85,7 @@ class JobOperationsTests(ServerFixture):
 
     def snapshot(self):
         # SQLite의 파생 파일과 원본·소유 원장·전체 이력을 구분한다.
-        return {str(path.relative_to(self.store.data_dir)): path.read_bytes()
-                for path in self.store.data_dir.rglob("*") if path.is_file()
-                and path.relative_to(self.store.data_dir).parts[0] != "_index"}
+        return canonical_files(self.store.data_dir)
 
     def test_list_http_mcp_equivalence_cross_transport_cursor_and_catalog_change(self):
         jobs = [self.new_job(), self.new_job()]

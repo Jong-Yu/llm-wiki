@@ -1,14 +1,15 @@
 import { selectedMembership, sessionScope } from '@contracts/access.contract';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { workspaceGateway } from '@renderer/platform/workspace';
-import { reviewStateSchema, todoSchema } from '../model/reviewQueue.schema';
-import { presentTodo } from '../model/reviewQueuePresentation';
+import { invalidatesReadScope } from '@renderer/shared/lib/readQueries';
+import { todoSchema } from '../model/reviewQueue.schema';
 import type {
-  ReviewQueuePage,
-  ReviewQueueState,
-} from '../model/reviewQueue.types';
+  TodoResponse,
+  TodoResponseItem,
+} from '../model/reviewQueue.schema';
+import type { TodoKind } from '../model/reviewQueue.types';
 
 type ReviewScope = {
   connectionId: string;
@@ -28,23 +29,7 @@ export class ReviewQueueError extends Error {
     super(message);
     this.name = 'ReviewQueueError';
     this.code = code;
-    this.invalidatesScope =
-      status === 401 ||
-      status === 403 ||
-      [
-        'forbidden',
-        'unauthorized',
-        'scope_changed',
-        'subject_changed',
-        'access_changed',
-        'connection_changed',
-        'policy_changed',
-        'selection_required',
-        'not_connected',
-        'connection_required',
-        'access_denied',
-        'access_unavailable',
-      ].includes(code);
+    this.invalidatesScope = invalidatesReadScope({ code, message, status });
     this.requiresRefresh = [
       'catalog_changed',
       'invalid_cursor',
@@ -117,22 +102,24 @@ function scopeKey(scope: ReviewScope): string {
 
 /** 할 일 묶음 조회의 거르기입니다(종류·문서·글자). 바뀌면 첫 쪽부터 다시 읽습니다. */
 export type TodoQuery = {
-  kind: 'all' | 'relation' | 'content' | 'extract';
+  kind: TodoKind | 'all';
   document: string | null;
   text: string;
 };
 
+/** 검증을 마친 할 일 한 쪽과 이를 읽은 접근 범위입니다. */
+export type TodoRead = {
+  todo: TodoResponse;
+  scopeKey: string;
+  canJudge: boolean;
+};
+
 /** 관계 판단·추출 상태·내용 확인을 서버에서 합친 한 쪽을 읽고 범위·거르기 불일치를 거부합니다. */
-export async function readTodoPage(
-  states: readonly ReviewQueueState[],
+export async function readTodo(
   query: TodoQuery,
-  cursor: string | null,
-): Promise<ReviewQueuePage> {
-  const selected = reviewStateSchema
-    .array()
-    .min(1)
-    .max(3)
-    .parse([...states]);
+  cursor: string | null = null,
+  limit: number = 20,
+): Promise<TodoRead> {
   const scope = await readScope();
   const result = await workspaceGateway
     .execute({
@@ -143,8 +130,9 @@ export async function readTodoPage(
         kind: query.kind,
         document: query.document,
         text: query.text.trim(),
-        states: selected,
-        limit: 20,
+        // 할 일은 판단 대기·보류·다시 검토를 한 목록에 모읍니다(시안에는 상태 거르기가 없음).
+        states: ['defer', 'pending', 'unreviewed'],
+        limit,
         cursor,
       },
     })
@@ -166,12 +154,9 @@ export async function readTodoPage(
   if (
     response.connectionId !== scope.connectionId ||
     response.operation !== 'todo' ||
-    access.userId !== scope.expectedScope.userId ||
-    access.tenant !== scope.expectedScope.tenant ||
-    access.profileId !== scope.expectedScope.profileId ||
     access.domain !== scope.domain ||
     access.viewpoint !== scope.viewpoint ||
-    !sameAccessRevision(access, scope.expectedScope)
+    !sameAccess(access, scope.expectedScope)
   )
     throw new ReviewQueueError(
       'scope_changed',
@@ -185,15 +170,14 @@ export async function readTodoPage(
     );
   const value = parsed.data;
   const keys = new Set(
-    value.items.map((item: (typeof value.items)[number]): string => item.key),
+    value.items.map((item: TodoResponseItem): string => item.key),
   );
   if (
     value.scope.tenant !== scope.expectedScope.tenant ||
     keys.size !== value.items.length ||
     value.total_items < value.items.length ||
     value.items.some(
-      (item: (typeof value.items)[number]): boolean =>
-        !selected.includes(item.status) ||
+      (item: TodoResponseItem): boolean =>
         (query.kind !== 'all' && item.todo_kind !== query.kind) ||
         (query.document !== null && item.document !== query.document),
     ) ||
@@ -204,5 +188,5 @@ export async function readTodoPage(
       'invalid_response',
       '할 일 목록의 거르기 또는 페이지 상태가 일치하지 않습니다.',
     );
-  return { ...presentTodo(value, scopeKey(scope)), canJudge: scope.canJudge };
+  return { todo: value, scopeKey: scopeKey(scope), canJudge: scope.canJudge };
 }

@@ -65,15 +65,23 @@ def same_text(manifest, stored, sent):
             and all(stored[key] == sent[key] or contains_mark(stored[key]) for key in sent))
 
 
+REPORT_FIELDS = ('request_id', 'source_ref', 'method', 'complete', 'warnings', 'unread_ranges')
+
+
+def stored_as_sent(manifest, value, body):
+    """본문을 담은 보고의 공통 칸·위치·글·판본이 보낸 것과 같은지 본다."""
+    return (all(manifest.get(key) == body[key] for key in REPORT_FIELDS)
+            and manifest.get('units') == [{key: val for key, val in unit.items() if key != 'content'} for unit in body['units']]
+            and same_text(manifest, value.get('components'), {unit['unit_id']: unit['content'] for unit in body['units']})
+            and re.fullmatch(r'[a-f0-9]{64}', value.get('revision', '')) is not None)
+
+
 def _part_receipt(value, body, part_id):
     """저장된 본문·출처·순서까지 대조해 다른 응답을 현재 부분 영수증으로 쓰지 않는다."""
     manifest = value.get('manifest', {})
     if (manifest.get('id') != part_id or manifest.get('kind') != 'conversion_parts'
-            or any(manifest.get(key) != body[key] for key in
-                   ('request_id', 'conversion_request_id', 'part_index', 'source_ref', 'method', 'complete', 'warnings', 'unread_ranges'))
-            or manifest.get('units') != [{key: val for key, val in unit.items() if key != 'content'} for unit in body['units']]
-            or not same_text(manifest, value.get('components'), {unit['unit_id']: unit['content'] for unit in body['units']})
-            or re.fullmatch(r'[a-f0-9]{64}', value.get('revision', '')) is None):
+            or any(manifest.get(key) != body[key] for key in ('conversion_request_id', 'part_index'))
+            or not stored_as_sent(manifest, value, body)):
         raise AnalysisClientError('conversion_part_receipt_mismatch')
     return {'part_id': part_id, 'part_revision': value['revision']}, sum(
         len(text.encode()) for text in value['components'].values())
@@ -133,8 +141,7 @@ async def submit(http, base, query, body, user, emit, *, check_cancel=None):
 
         def checked(result):
             manifest = result.get('manifest', {})
-            if (manifest.get('id') != conversion_id or any(manifest.get(key) != final[key] for key in
-                    ('request_id', 'source_ref', 'method', 'complete', 'warnings', 'unread_ranges', 'parts'))
+            if (manifest.get('id') != conversion_id or any(manifest.get(key) != final[key] for key in (*REPORT_FIELDS, 'parts'))
                     or manifest.get('unit_count') != len(body['units'])
                     or manifest.get('text_bytes') != stored_bytes
                     or re.fullmatch(r'[a-f0-9]{64}', result.get('revision', '')) is None):

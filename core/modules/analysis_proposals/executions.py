@@ -86,7 +86,7 @@ class ProposalExecutionStore:
                     raise limits.InputConflictError("proposal_request_conflict")
                 intent, _, body = self._intent(path, request_id)
             else:
-                self.proposals._basis_and_state(proposal_id, expected_state_revision)
+                self.proposals._check_editable(path, basis, state, expected_state_revision)
                 if self._candidate_revision(state) != candidate_revision:
                     raise limits.InputConflictError("proposal_candidate_changed")
                 if self.rulesets is None:
@@ -307,8 +307,8 @@ class ProposalExecutionStore:
                 if state["requests"][request_id] != digest:
                     raise limits.InputConflictError("proposal_request_conflict")
                 return self.proposals._view(proposal_id, replayed=True)
-            self.proposals._basis_and_state(proposal_id, expected_state_revision,
-                                            linking=(request_id, digest) if mode == "candidate" else None)
+            self.proposals._check_editable(path, basis, state, expected_state_revision,
+                                           linking=(request_id, digest) if mode == "candidate" else None)
             if (path / "executions" / request_id).exists():
                 raise limits.InputConflictError("proposal_request_conflict")
             if self._candidate_revision(state) != candidate_revision:
@@ -338,21 +338,13 @@ class ProposalExecutionStore:
             else:
                 if state["candidate"] != intent["candidate_ref"]:
                     raise limits.InputConflictError("proposal_candidate_changed")
-                decisions = {item["decision_id"]: item for item in state["decisions"]}
-                bindings = {item["decision_id"]: item for item in resolution_bindings}
-                if len(bindings) != len(resolution_bindings):
-                    raise ValueError("Resolution decisions must be unique")
-                identifiers = set(resolves_decision_ids) | set(bindings)
-                if any(key not in decisions or decisions[key]["action"] != "reextract" for key in identifiers):
-                    raise ValueError("Only re-extraction decisions can be resolved")
-                for key in resolves_decision_ids:
-                    bindings.setdefault(key, dict(decision_id=key, new_claim_id=decisions[key]["old_claim_id"], reason="explicit_same_id_resolution"))
+                identifiers, bindings = self.proposals._resolutions(state, resolves_decision_ids, resolution_bindings)
                 claim_ids = {item["claim_id"] for item in claims(graph)}
-                if any(item["new_claim_id"] not in claim_ids for item in bindings.values()):
+                if any(item["new_claim_id"] not in claim_ids for item in bindings):
                     raise ValueError("Resolution must refer to a claim in this candidate")
                 authorize()
                 state["candidate"] = self.proposals._candidate(path, basis, request_id, raw["submission"],
-                    sorted(identifiers), state, digest, "execution_result", list(bindings.values()), execution_ref=reference)
+                    identifiers, state, digest, "execution_result", bindings, execution_ref=reference)
             report_path = path / "result-links" / request_id
             entry = {"request_id": request_id, "execution_id": execution_id, "mode": mode,
                      "candidate_ref": deepcopy(state["candidate"]), "result_ref": reference, "payload_hash": digest}

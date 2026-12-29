@@ -16,13 +16,7 @@ type OntologyConceptIndexProps = {
   types: string[];
   concepts: MapConcept[];
   focus: MapConcept;
-  relationPanelOpen: boolean;
-  pickRelationConcept: (concept: MapConcept) => void;
-  setIndexOpen: (value: boolean) => void;
-  navigateTo: (
-    values: Record<string, string | null>,
-    replace?: boolean,
-  ) => void;
+  onPick: (concept: MapConcept) => void;
   graph: OntologyGraph;
   model: OntologyMapModel;
 };
@@ -36,10 +30,7 @@ export function OntologyConceptIndex({
   types,
   concepts,
   focus,
-  relationPanelOpen,
-  pickRelationConcept,
-  setIndexOpen,
-  navigateTo,
+  onPick,
   graph,
   model,
 }: OntologyConceptIndexProps): JSX.Element {
@@ -92,23 +83,7 @@ export function OntologyConceptIndex({
                   key={concept.key}
                   aria-current={concept.key === focus.key ? 'true' : undefined}
                   title={`${concept.entity.label} · ${concept.document}`}
-                  onClick={(): void => {
-                    if (relationPanelOpen) {
-                      pickRelationConcept(concept);
-                      setIndexOpen(false);
-                      return;
-                    }
-                    navigateTo({
-                      focus: concept.key,
-                      view: null,
-                      document: null,
-                      claim: null,
-                      concept: null,
-                      mode: null,
-                      saved: null,
-                    });
-                    setIndexOpen(false);
-                  }}
+                  onClick={(): void => onPick(concept)}
                 >
                   <span>
                     {concept.entity.label}

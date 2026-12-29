@@ -42,10 +42,9 @@ def run(report, rule, action, *, applicable=True):
         mark(report, rule, "not_applicable", "no_applicable_graph_items")
         return
     start(report, rule)
-    result = action()
+    action()
     mark(report, rule, "pass", "specified_check_completed")
     report.pop("active_rule", None)
-    return result
 
 
 def failure(report, code):
@@ -102,8 +101,12 @@ def graph_checks(report, submission, source, document, revision, schema_check):
                         raise OntologyValidationError(str(error)) from error
 
     run(report, "R-A07", quotes, applicable=bool(entities or claims))
-    run(report, "R-A08", lambda: [values._qualifiers(item["qualifiers"], item.get("evidence"))
-                                  for item in claims], applicable=bool(claims))
+
+    def qualifiers():
+        for item in claims:
+            values._qualifiers(item["qualifiers"], item.get("evidence"))
+
+    run(report, "R-A08", qualifiers, applicable=bool(claims))
 
     def metadata():
         entity_types = {item["id"]: item["type"] for item in entities}
@@ -119,7 +122,7 @@ def graph_checks(report, submission, source, document, revision, schema_check):
         for item in attributes:
             if item["subject"] not in validation.entity_ids:
                 raise OntologyValidationError("attribute subject must reference an entity in this document")
-        return graph._relations(relations, validation, claim_keys)
+        graph._relations(relations, validation, claim_keys)
 
     claim_keys = set()
     run(report, "R-A06", references, applicable=bool(entities or relations or attributes or candidates))

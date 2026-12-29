@@ -62,11 +62,6 @@
   color: var(--wiki-color-text-primary) !important;
   text-align: center;
 }
-.primary {
-  @include button.base;
-  @include button.primary;
-  color: var(--wiki-color-button-primary-foreground) !important;
-}
 .badge {
   font-size: var(--wiki-font-size-12);
   color: var(--wiki-color-text-secondary);
@@ -184,12 +179,6 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
-  small {
-    display: block;
-    font-size: var(--wiki-font-size-12);
-    color: var(--wiki-color-text-secondary);
-    margin-top: var(--wiki-space-4);
-  }
   > span:nth-child(2) {
     min-width: 0;
     flex: 1;
@@ -297,24 +286,6 @@
   gap: var(--wiki-space-12);
   margin: auto;
   padding: var(--wiki-space-24);
-  h2 {
-    font-size: var(--wiki-font-size-20);
-    line-height: 1.4;
-  }
-  p {
-    color: var(--wiki-color-text-secondary);
-  }
-  .actions {
-    justify-content: center;
-  }
-  blockquote {
-    width: 100%;
-    padding: var(--wiki-space-12);
-    margin: 0;
-    text-align: left;
-    overflow-wrap: anywhere;
-    border-left: 2px solid var(--wiki-color-border-control);
-  }
 }
 .comparison {
   padding-block: var(--wiki-space-16);

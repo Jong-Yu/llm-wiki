@@ -7,8 +7,7 @@ import styles from './PageNotice.module.scss';
 type ConnectionNoticeKind =
   | 'ai-required'
   | 'chat-ai-required'
-  | 'chat-ai-error'
-  | 'server-disconnected';
+  | 'chat-ai-error';
 type ConnectionNoticeProps = {
   kind: ConnectionNoticeKind;
   /** 호출자가 정한 버튼 하나(예: AI 연결하기 링크, 다시 연결 버튼). */
@@ -46,11 +45,6 @@ const connectionNotices: Record<
     tone: 'error',
     title: 'AI 연결을 확인해 주세요',
     text: 'AI 설정에서 오류 원인을 확인하고 다시 시도해 주세요.',
-  },
-  'server-disconnected': {
-    tone: 'error',
-    title: '서버 연결 끊김',
-    text: '서버에 연결할 수 없어 저장과 조회가 멈췄습니다. 작성 중인 내용은 이 화면에 남아 있습니다.',
   },
 };
 

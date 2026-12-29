@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { ChangeEvent, JSX, KeyboardEvent, MouseEvent } from 'react';
 import { ChevronDownIcon } from 'lucide-react';
 import { Input } from '@renderer/shared/ui/kit';
@@ -48,7 +48,6 @@ export function ConceptPicker({
 }: ConceptPickerProps): JSX.Element {
   const baseId = useId();
   const listId = `${baseId}-list`;
-  const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -103,7 +102,6 @@ export function ConceptPicker({
       {/* 사용자 결정(12-17): 시안 OD-02의 고르기 목록(▾) 모양에, 쳐서 거르는 자동 완성을 더합니다. */}
       <div className="relative">
         <Input
-          ref={inputRef}
           className="pr-9"
           id={`${baseId}-input`}
           role="combobox"

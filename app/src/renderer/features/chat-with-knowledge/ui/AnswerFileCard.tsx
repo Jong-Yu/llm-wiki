@@ -29,7 +29,7 @@ type AnswerFileCardProps = {
   sources: number;
   preview: boolean;
   /** 다른 형식 메뉴의 맨 위에 둘 형식입니다. */
-  recommended: ExportFormat;
+  recommended?: ExportFormat;
   downloading: boolean;
   onDownload: (format: ExportFormat) => void;
 };
@@ -54,7 +54,7 @@ export function AnswerFileCard({
   const usable = available.includes(format);
   const standard: ExportFormat[] = ['docx', 'pdf', 'xlsx', 'md'];
   const preferred = usable ? format : recommended;
-  if (!standard.includes(preferred)) standard.unshift(preferred);
+  if (preferred && !standard.includes(preferred)) standard.unshift(preferred);
   const supported = standard.filter((item: ExportFormat): boolean =>
     available.includes(item),
   );

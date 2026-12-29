@@ -7,7 +7,6 @@
 # _render는 기계 그래프에 같은 원문/생성 세대의 검토 결과를 겹쳐 보여 준다.
 # _apply_policies는 선택한 정확한 업무 관점에 해당하는 정책을 따로 반영한다. 옛 판단은 pending 이력으로 남긴다.
 from collections import OrderedDict
-from contextlib import nullcontext
 from hashlib import sha256
 import pickle
 from threading import Lock
@@ -26,7 +25,7 @@ def _awaits_judgment(claim):
     """근거로 판단할 수 없어 사람의 확인이 필요한 주장만 고른다(D-199).
 
     원문 인용이 검증된 관계·속성은 판단 기록이 없어도 쓰며 decision은 unreviewed로 남긴다.
-    사람 승인으로 표시하지 않는다. 추출이 근거 부족으로 따로 둔 후보와 보류만 확인을 기다린다.
+    사람 승인으로 표시하지 않는다. 추출이 근거 부족으로 따로 둔 후보, 보류, 식별자가 겹쳐 구별할 수 없는 주장만 확인을 기다린다.
     """
     return (claim["ambiguous"] or claim["decision"] == "defer"
             or claim["decision"] == "unreviewed" and claim["collection"] == "relation_candidates")
@@ -46,13 +45,14 @@ def _render(self, source, graph_raw, ledger, tokens, domain=None, viewpoint=None
         machine = {"document": tokens["document"], "source_revision": source.revision,
                    "status": "unavailable", "error": "ontology_corrupt", "needs_reextraction": True,
                    "entities": [], "relations": [], "attributes": [], "relation_candidates": []}
-    effective = _copy_value(machine)
+    effective = _copy_value({**machine, **{collection: [] for collection in contracts._COLLECTIONS}})
+    entities = {entity["id"]: entity for entity in machine["entities"]}
     claims, latest, ids = [], {}, {}
     for event in ledger["events"]:
         if _is_policy(event):
             continue
         if machine["status"] == "ready" and _epoch(event) == _epoch(tokens):
-            self._validate_active_event(source, machine, event)
+            self._validate_active_event(source, machine, event, entities)
             latest[event["claim_id"]] = event
     identities = None
     for collection in contracts._COLLECTIONS:
@@ -67,41 +67,46 @@ def _render(self, source, graph_raw, ledger, tokens, domain=None, viewpoint=None
             claims.append({"claim_id": identifier, "collection": collection, "value": _copy_value(value),
                            "decision": state["decision"], "reviewed_value": _copy_value(state["value"]),
                            "review_event_id": None if event is None else event["id"]})
-    for collection in contracts._COLLECTIONS:
-        effective[collection] = []
     for claim in claims:
         claim["ambiguous"] = ids[claim["claim_id"]] != 1
         if claim["ambiguous"] and claim["review_event_id"] is not None:
             raise ReviewCorruptError("A reviewed claim has ambiguous semantic identity")
         claim["needs_review"] = _awaits_judgment(claim)
-        if claim["decision"] in {"reject", "defer"}:
-            continue
-        collection = claim["collection"]
-        if collection == "relation_candidates" and claim["decision"] in {"accept", "edit"}:
-            collection = "relations"
-        effective[collection].append(_copy_value(claim["reviewed_value"]))
     pending = [event["id"] for event in ledger["events"]
                if not _is_policy(event) and (machine["status"] != "ready" or _epoch(event) != _epoch(tokens))
                and event["claim_id"] not in latest]
     result = {**tokens, "status": machine["status"], "machine_graph": machine,
             "effective_graph": effective, "claims": claims, "history": _copy_value(ledger["events"]),
             "pending_history": pending,
-            "needs_review": machine["status"] != "ready" or machine.get("needs_reextraction", False) or bool(pending)
-                or any(claim["needs_review"] for claim in claims),
+            "needs_review": False,
             "selection": {"domain": domain, "viewpoint": viewpoint,
-                          "machine": _context_selection(machine, domain, viewpoint),
-                          "effective": _context_selection(effective, domain, viewpoint)}}
-    if policies:
-        self._apply_policies(result, ledger, domain, viewpoint)
+                          "machine": _context_selection(machine, domain, viewpoint)}}
+    expert_entities = _apply_policies(result, ledger, entities) if policies else {}
+    # 검토와 정책을 모두 정한 뒤 유효한 주장만 한 번 모은다.
+    for claim in claims:
+        if claim["decision"] in {"reject", "defer"}:
+            continue
+        collection = claim["collection"]
+        if collection == "relation_candidates" and claim["decision"] in {"accept", "edit"}:
+            collection = "relations"
+        effective[collection].append(_copy_value(claim["reviewed_value"]))
+    if any(entity["id"] in expert_entities for entity in effective["entities"]):
+        raise ReviewCorruptError("Expert entity identity collides with a source entity")
+    effective["entities"].extend(expert_entities.values())
+    result["needs_review"] = (machine["status"] != "ready" or machine.get("needs_reextraction", False) or bool(pending)
+                              or any(claim["needs_review"] for claim in claims))
     from .cleanup_state import project
     project(result, ledger, domain, viewpoint)
     from .relations import project as project_relations
-    project_relations(self, source, result, ledger, policies=policies)
+    project_relations(self, source, result, ledger, entities, policies=policies)
     return result
 
 
-def _apply_policies(self, result, ledger, domain, viewpoint):
-    # 정확히 선택한 관점의 현재 정책만 적용한다. 다른 관점/옛 세대의 판단은 따로 표시한다.
+def _apply_policies(result, ledger, entities):
+    """정확히 선택한 관점의 현재 정책만 주장에 적용하고, 정책이 더한 개체를 돌려준다.
+
+    다른 관점/옛 세대의 판단은 따로 표시한다.
+    """
     latest = {}
     for event in ledger["events"]:
         if not _is_policy(event):
@@ -109,17 +114,11 @@ def _apply_policies(self, result, ledger, domain, viewpoint):
         latest[_policy_key(event)] = event
         if result["status"] == "ready" and _epoch(event) == _epoch(result):
             machine = result["machine_graph"]
-            entities = {entity["id"]: entity for entity in machine["entities"]}
             if (event["target"]["claim"] not in machine[event["collection"]]
                     or any(entities.get(entity["id"]) != entity for entity in event["target"]["entities"])):
                 raise ReviewCorruptError("Current policy target differs from its source generation")
-    if not latest:
-        # With no policy events, the validated source graph and selection
-        # are exactly the current view. Keep its independently copied values.
-        result["policies"] = []
-        return
     summaries, selected = [], {}
-    requested = {"domain": domain, "viewpoint": viewpoint}
+    requested = {name: result["selection"][name] for name in ("domain", "viewpoint")}
     for event in latest.values():
         current = result["status"] == "ready" and _epoch(event) == _epoch(result)
         active = event["after"]["decision"] == "active"
@@ -136,38 +135,25 @@ def _apply_policies(self, result, ledger, domain, viewpoint):
             result["pending_history"].append(event["id"])
         elif status == "active":
             selected[event["claim_id"]] = event
-    effective = result["effective_graph"]
-    for collection in contracts._COLLECTIONS:
-        effective[collection] = []
     expert_entities = {}
     for claim in result["claims"]:
         event = selected.get(claim["claim_id"])
-        if event is not None:
-            if claim["ambiguous"]:
-                raise ReviewCorruptError("A policy target has ambiguous semantic identity")
-            claim["source_decision"] = claim["decision"]
-            claim["source_reviewed_value"] = _copy_value(claim["reviewed_value"])
-            claim.update(decision="policy", reviewed_value=_copy_value(event["after"]["value"]), needs_review=False,
-                         policy_event_id=event["after"]["value"]["provenance"]["event_id"],
-                         latest_policy_event_id=event["id"])
-            for entity in event["after"]["entities"]:
-                existing = expert_entities.get(entity["id"])
-                if existing is not None and existing != entity:
-                    raise ReviewCorruptError("Conflicting expert entity identities")
-                expert_entities[entity["id"]] = _copy_value(entity)
-        if claim["decision"] in {"reject", "defer"}:
+        if event is None:
             continue
-        collection = claim["collection"]
-        if collection == "relation_candidates" and claim["decision"] in {"accept", "edit"}:
-            collection = "relations"
-        effective[collection].append(_copy_value(claim["reviewed_value"]))
-    if any(entity["id"] in expert_entities for entity in effective["entities"]):
-        raise ReviewCorruptError("Expert entity identity collides with a source entity")
-    effective["entities"].extend(expert_entities.values())
+        if claim["ambiguous"]:
+            raise ReviewCorruptError("A policy target has ambiguous semantic identity")
+        claim["source_decision"] = claim["decision"]
+        claim["source_reviewed_value"] = _copy_value(claim["reviewed_value"])
+        claim.update(decision="policy", reviewed_value=_copy_value(event["after"]["value"]), needs_review=False,
+                     policy_event_id=event["after"]["value"]["provenance"]["event_id"],
+                     latest_policy_event_id=event["id"])
+        for entity in event["after"]["entities"]:
+            existing = expert_entities.get(entity["id"])
+            if existing is not None and existing != entity:
+                raise ReviewCorruptError("Conflicting expert entity identities")
+            expert_entities[entity["id"]] = _copy_value(entity)
     result["policies"] = summaries
-    result["needs_review"] = (result["status"] != "ready" or result["machine_graph"].get("needs_reextraction", False)
-                              or bool(result["pending_history"]) or any(claim["needs_review"] for claim in result["claims"]))
-    result["selection"]["effective"] = _context_selection(effective, domain, viewpoint)
+    return expert_entities
 
 
 # 같은 판본을 볼 때마다 큰 그래프를 서너 번 다시 검증하지 않도록, 검증을 마친 결과를 서버 메모리에만 둔다.
@@ -194,7 +180,7 @@ def verified_query(key, load):
     return value
 
 
-def query(self, document, *, domain=None, viewpoint=None, wiki_locked=False):
+def query(self, document, *, domain=None, viewpoint=None):
     """같은 잠금에서 원문·그래프·전체 원장을 읽어 현재 유효값과 보류 이력을 함께 반환한다."""
     # 외부에서 부르는 조회 입구다. 같은 잠금에서 캡처하고 유효 그래프를 검증해 반환하며 파일을 저장하지 않는다.
     if domain is not None and (not isinstance(domain, str) or not domain.strip() or len(domain) > 4000):
@@ -202,7 +188,7 @@ def query(self, document, *, domain=None, viewpoint=None, wiki_locked=False):
     if viewpoint is not None and (not isinstance(viewpoint, str) or viewpoint not in VIEWPOINTS):
         raise ReviewValidationError("viewpoint filter is invalid")
     self._path(document)
-    with nullcontext() if wiki_locked else self.store._write_lock():
+    with self.store._write_lock():
         source = self.ontology._read_source(document)
         graph_raw = self.ontology._read_bytes(self.ontology._path(document))
         ledger_raw = self._read_bytes(document)

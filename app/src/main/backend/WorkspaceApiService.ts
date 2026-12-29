@@ -7,15 +7,18 @@ import {
 import { requestServer } from './serverFetch';
 import { z } from 'zod';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
+import type { WorkspaceProfile } from '@contracts/connection.contract';
 import type {
   WorkspaceRequest,
   WorkspaceResult,
+  WorkspaceScope,
 } from '@contracts/workspace.contract';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import {
   ontologySearchPageSchema,
   ontologyTypesPageSchema,
   ontologyNeighborPageSchema,
+  matchesGlossaryInput,
   ontologyGlossaryCardSchema,
 } from '@contracts/ontologyExploration.contract';
 import {
@@ -30,7 +33,7 @@ export const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const accessSchema = serverScopeSchema.extend({
   policy_revision: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const envelopeSchema = z.object({
+export const workspaceEnvelopeSchema = z.object({
   data: knowledgeValueSchema,
   meta: z.object({ trace_id: z.string().regex(/^[a-f0-9]{32}$/) }),
 });
@@ -338,6 +341,26 @@ export async function readWorkspaceJsonBody(
   return readApiJsonBody(response, MAX_RESPONSE_BYTES);
 }
 
+/** 현재 작업 공간 아래의 서버 주소를 만듭니다. */
+export function workspaceUrl(context: AnalysisContext, path: string): URL {
+  return new URL(
+    `${context.active.serverUrl}tenants/${encodeURIComponent(context.selection.tenant)}/${path}`,
+  );
+}
+
+/** 응답의 사용자·권한 판본·분야·관점이 요청할 때 고른 것과 같은지 확인합니다. */
+export function matchesSelection(
+  access: z.infer<typeof serverScopeSchema>,
+  expected: WorkspaceScope,
+  profile: WorkspaceProfile,
+): boolean {
+  return (
+    matchesAccess(access, expected) &&
+    access.domain === profile.domain &&
+    access.viewpoint === profile.viewpoint
+  );
+}
+
 type Connection = Pick<
   ConnectionService,
   | 'analysisContext'
@@ -392,9 +415,7 @@ export class WorkspaceApiService {
       !selected.workspace.permissions.includes(selectedRoute.permission)
     )
       return apiFailure('forbidden', '이 작업을 실행할 권한이 없습니다.', 403);
-    const url = new URL(
-      `${context.active.serverUrl}tenants/${encodeURIComponent(context.selection.tenant)}/${selectedRoute.path}`,
-    );
+    const url = workspaceUrl(context, selectedRoute.path);
     let body: string | undefined;
     if (selectedRoute.method === 'GET') {
       for (const [key, value] of Object.entries(request.input)) {
@@ -449,7 +470,7 @@ export class WorkspaceApiService {
       const value = await readWorkspaceJsonBody(response);
       if (!this.#connection.isAnalysisCurrent(context))
         return scopeChangedOutcome(mutation);
-      const parsed = envelopeSchema.parse(value);
+      const parsed = workspaceEnvelopeSchema.parse(value);
       const access = accessSchema.parse(parsed.data.access);
       // 지도 페이지는 전체 지식 JSON으로 위장하지 않고 별도 경량 계약까지 검사합니다.
       if (request.operation === 'ontologySearch')
@@ -460,25 +481,13 @@ export class WorkspaceApiService {
         ontologyNeighborPageSchema.parse(parsed.data);
       if (request.operation === 'ontologyGlossary') {
         const card = ontologyGlossaryCardSchema.parse(parsed.data);
-        if (
-          card.document.document !== request.input.document ||
-          card.entity.id !== request.input.entity_id ||
-          card.document.state_revision !==
-            request.input.expected_state_revision ||
-          (card.source_passage !== null &&
-            card.source_passage.source_revision !==
-              card.document.source_revision)
-        )
+        if (!matchesGlossaryInput(card, request.input))
           return apiFailure(
             'response_invalid',
             '선택한 개념과 용어 설명의 판본이 다릅니다. 다시 불러와 주세요.',
           );
       }
-      if (
-        access.domain !== selected.profile.domain ||
-        access.viewpoint !== selected.profile.viewpoint ||
-        !matchesAccess(access, contextAccess(context))
-      ) {
+      if (!matchesSelection(access, contextAccess(context), selected.profile)) {
         this.#connection.invalidateApiScope('scope_changed');
         return mutation
           ? unknownOutcome(parsed.meta.trace_id)

@@ -300,9 +300,9 @@ def seed_templates(policy, user_id):
                 "주차는 질문한 날짜 기준", "날짜는 보고서 작성일", "작성자는 보고 담당자 이름",
                 "요약 항목별로 근거 문서 이름 표시", "문제가 없으면 ‘없음’", "다음 주 계획은 질문에 적은 내용",
             ])
-        saved = store.save(request_id=f"{index:032x}", name=name, instructions=instructions,
+        saved, _ = store.save(request_id=f"{index:032x}", name=name, instructions=instructions,
                            filename=filename, content=content, category=category, example_questions=[])
-        template_id = saved["id"] if isinstance(saved, dict) and "id" in saved else saved["template"]["id"]
+        template_id = saved["template"]["id"]
         for _ in range(used):
             store.record_use(template_id, title="센서 점검 주간 보고" if name == "주간 보고 양식" else None)
         if starred:

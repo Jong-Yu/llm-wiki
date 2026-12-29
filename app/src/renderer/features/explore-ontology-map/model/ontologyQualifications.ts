@@ -1,6 +1,7 @@
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 
-const labels: Record<string, string> = {
+/** 부정·가능처럼 사실 그대로가 아님을 알리는 한정어 이름입니다. */
+export const qualificationLabels: Record<string, string> = {
   negative: '부정',
   negated: '부정',
   possible: '가능',
@@ -19,12 +20,12 @@ export function ontologyQualifications(value: KnowledgeValue | null): string[] {
     typeof value.polarity === 'string' &&
     !['positive', 'affirmative'].includes(value.polarity)
   )
-    flags.push(labels[value.polarity] ?? value.polarity);
+    flags.push(qualificationLabels[value.polarity] ?? value.polarity);
   if (
     typeof value.modality === 'string' &&
     !['asserted', 'certain', 'actual'].includes(value.modality)
   )
-    flags.push(labels[value.modality] ?? value.modality);
+    flags.push(qualificationLabels[value.modality] ?? value.modality);
   if (value.condition !== undefined && value.condition !== null)
     flags.push('조건 있음');
   return flags;

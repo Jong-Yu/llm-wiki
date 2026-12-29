@@ -1,49 +1,4 @@
 /* 문서 상세 요약 줄의 칩·말풍선·진행 표시·태그 입력 스타일 */
-.chip {
-  box-sizing: border-box;
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 3px 12px;
-  border: 1px solid var(--wiki-color-border-control);
-  /* 50%는 가로로 긴 칩을 타원으로 만들어 알약 모양(끝이 반원)으로 둡니다. */
-  border-radius: 999px;
-  background: var(--wiki-color-surface-canvas);
-  color: var(--wiki-color-text-primary);
-  font: var(--wiki-font-size-13) / 18px var(--wiki-font-family-ui);
-  text-decoration: none;
-  cursor: pointer;
-  &:hover:not(:disabled) {
-    background: var(--wiki-color-surface-hover);
-  }
-  // 다른 화면으로 가는 링크와 열어 볼 이력이 있는 칩은 옅은 파란색으로 구별합니다.
-  &[data-kind='link'],
-  &[data-accent='true'] {
-    border-color: color-mix(
-      in srgb,
-      var(--wiki-color-action-primary) 35%,
-      transparent
-    );
-    background: var(--wiki-color-action-surface);
-    color: var(--wiki-color-action-primary);
-  }
-  &[data-active='true'] {
-    border-color: var(--wiki-color-action-primary);
-    background: var(--wiki-color-action-surface);
-    color: var(--wiki-color-action-primary);
-  }
-  &:disabled,
-  &[aria-disabled='true'] {
-    opacity: 0.5;
-    cursor: default;
-  }
-  &:focus-visible {
-    outline: 2px solid var(--wiki-color-action-primary);
-    outline-offset: 2px;
-  }
-}
 .muted {
   color: var(--wiki-color-text-secondary);
 }

@@ -1,21 +1,23 @@
-import {
-  pickScope,
-  selectedMembership,
-  sessionScope,
-} from '@contracts/access.contract';
+import { pickScope } from '@contracts/access.contract';
 import type { DocumentListItem } from '@contracts/documents.contract';
-import { sameAccess, sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccessRevision } from '@contracts/connection.contract';
 import type { ExportFormat } from '@contracts/fileExports.contract';
 import type { SourceVersions } from '@contracts/sources.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { documentsGateway } from '@renderer/platform/documents';
 import { exportMarkdownFile } from '@renderer/platform/fileExports';
 import { sourcesGateway } from '@renderer/platform/sources';
-import type { LibraryScope } from '../model/documentLibrary.types';
+import type {
+  LibraryScope,
+  LibrarySourceItem,
+} from '../model/documentLibrary.types';
+import { sameScope, selectedScope } from './documentLibrary.queries';
 
 export type SourceDetail = {
   versions: SourceVersions;
-  item: Extract<DocumentListItem, { kind: 'source' }>;
+  /** 주소에서 고른 판본의 등록 정보입니다. */
+  selected: SourceVersions['versions'][number];
+  item: LibrarySourceItem;
   scope: LibraryScope;
 };
 export type LinkedSourceDocuments = {
@@ -57,17 +59,9 @@ export async function readSourceDetail(
   });
   if (!result.ok) throw new Error(result.error.message);
   const data = result.data;
-  const selection = connection.data.selection;
-  const membership = selectedMembership(connection.data.workspaces, selection);
-  if (
-    data.connectionId !== connection.data.connectionId ||
-    !sameAccess(data.access, sessionScope(connection.data, selection)) ||
-    !membership?.workspace.permissions.includes('read') ||
-    data.access.domain !== membership.profile.domain ||
-    data.access.viewpoint !== membership.profile.viewpoint
-  )
-    throw new Error('원본 응답의 조회 범위를 확인할 수 없습니다.');
   const scope = { ...data.access, connectionId: data.connectionId };
+  if (!sameScope(scope, selectedScope(connection)))
+    throw new Error('원본 응답의 조회 범위를 확인할 수 없습니다.');
   await verifyScope(scope);
   if (data.sourceId !== sourceId)
     throw new Error('요청한 원본과 응답이 일치하지 않습니다.');
@@ -81,6 +75,7 @@ export async function readSourceDetail(
     );
   return {
     versions: data,
+    selected,
     scope,
     item: {
       kind: 'source',
@@ -112,13 +107,10 @@ export async function readSourceDocuments(
   await verifyScope(detail.scope);
   const data = result.data;
   if (
-    data.connectionId !== detail.scope.connectionId ||
-    data.access.userId !== detail.scope.userId ||
-    data.access.tenant !== detail.scope.tenant ||
-    data.access.profileId !== detail.scope.profileId ||
-    data.access.domain !== detail.scope.domain ||
-    data.access.viewpoint !== detail.scope.viewpoint ||
-    !sameAccessRevision(data.access, detail.scope) ||
+    !sameScope(detail.scope, {
+      ...data.access,
+      connectionId: data.connectionId,
+    }) ||
     data.requiresRefresh
   )
     throw new Error(
@@ -146,20 +138,20 @@ export async function readSourceDocuments(
   };
 }
 
-/** 원본에서 만든 문서의 현재 본문을 읽어 고른 형식 파일로 내보냅니다. 원본 서식은 복원하지 않습니다. */
+/** 원본에서 만든 문서의 현재 본문을 고른 형식 파일로 내보내고 화면에 보일 결과 문구를 돌려줍니다. 원본 서식은 복원하지 않습니다. */
 export async function exportLinkedDocument(
   detail: SourceDetail,
   document: string,
   title: string,
-  format: ExportFormat = 'md',
-): Promise<{ ok: boolean; message: string }> {
+  format: ExportFormat,
+): Promise<string> {
   try {
     await verifyScope(detail.scope);
     const content = await documentsGateway.content({
       connectionId: detail.scope.connectionId,
       document,
     });
-    if (!content.ok) return { ok: false, message: content.error.message };
+    if (!content.ok) return content.error.message;
     await verifyScope(detail.scope);
     const result = await exportMarkdownFile({
       title,
@@ -168,20 +160,13 @@ export async function exportLinkedDocument(
       connectionId: detail.scope.connectionId,
       expectedScope: pickScope(detail.scope),
     });
-    if (!result.ok) return { ok: false, message: result.error.message };
-    return {
-      ok: true,
-      message: result.data.started
-        ? '문서 내려받기를 시작했습니다.'
-        : '내려받기를 취소했습니다.',
-    };
+    if (!result.ok) return result.error.message;
+    return result.data.started
+      ? '문서 내려받기를 시작했습니다.'
+      : '내려받기를 취소했습니다.';
   } catch (reason: unknown) {
-    return {
-      ok: false,
-      message:
-        reason instanceof Error
-          ? reason.message
-          : '문서를 내려받지 못했습니다.',
-    };
+    return reason instanceof Error
+      ? reason.message
+      : '문서를 내려받지 못했습니다.';
   }
 }

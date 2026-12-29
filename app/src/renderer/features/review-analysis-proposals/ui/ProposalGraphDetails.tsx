@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { JSX } from 'react';
 import type {
   KnowledgeJson,
@@ -11,7 +12,11 @@ type ProposalClaimDetailsProps = {
   value: KnowledgeValue;
   graph?: KnowledgeValue | null;
 };
-const collections: Record<string, string> = {
+type ProposalItemDetailsProps = ProposalClaimDetailsProps & {
+  collection: string;
+};
+/** 추출 내용의 묶음 이름입니다. */
+export const candidateCollections = {
   entities: '개념',
   relations: '관계',
   attributes: '속성',
@@ -86,8 +91,20 @@ export function ProposalClaimDetails({
   );
 }
 
+/** 개념은 내부 ID만 빼고, 주장은 개체 이름을 풀어 표시합니다. */
+export function ProposalItemDetails({
+  collection,
+  value,
+  graph,
+}: ProposalItemDetailsProps): JSX.Element {
+  if (collection !== 'entities')
+    return <ProposalClaimDetails value={value} graph={graph} />;
+  const { id: _, ...entity } = value;
+  return <ProposalValue value={entity} />;
+}
+
 /** 전체 그래프의 업무 내용을 보존하면서 서버 판본과 개체 참조를 표시에서 제외합니다. */
-export function ProposalGraphDetails({
+export const ProposalGraphDetails = memo(function ProposalGraphDetails({
   graph,
 }: ProposalGraphDetailsProps): JSX.Element {
   if (!graph) return <p>추출 내용이 없습니다.</p>;
@@ -99,7 +116,7 @@ export function ProposalGraphDetails({
   );
   return (
     <>
-      {Object.entries(collections).map(
+      {Object.entries(candidateCollections).map(
         ([key, label]: [string, string]): JSX.Element => {
           const items = Array.isArray(graph[key]) ? graph[key] : [];
           if (items.length === 0) return <span key={key} />;
@@ -110,33 +127,21 @@ export function ProposalGraphDetails({
               </h4>
               <ol>
                 {items.map(
-                  (item: KnowledgeJson, index: number): JSX.Element => {
-                    if (
-                      item === null ||
+                  (item: KnowledgeJson, index: number): JSX.Element => (
+                    <li key={index}>
+                      {item === null ||
                       typeof item !== 'object' ||
-                      Array.isArray(item)
-                    )
-                      return (
-                        <li key={index}>
-                          <ProposalValue value={item} />
-                        </li>
-                      );
-                    const entity = Object.fromEntries(
-                      Object.entries(item).filter(
-                        ([field]: [string, KnowledgeJson]): boolean =>
-                          field !== 'id',
-                      ),
-                    );
-                    return (
-                      <li key={index}>
-                        {key === 'entities' ? (
-                          <ProposalValue value={entity} />
-                        ) : (
-                          <ProposalClaimDetails value={item} graph={graph} />
-                        )}
-                      </li>
-                    );
-                  },
+                      Array.isArray(item) ? (
+                        <ProposalValue value={item} />
+                      ) : (
+                        <ProposalItemDetails
+                          collection={key}
+                          value={item}
+                          graph={graph}
+                        />
+                      )}
+                    </li>
+                  ),
                 )}
               </ol>
             </section>
@@ -146,4 +151,4 @@ export function ProposalGraphDetails({
       {Object.keys(extra).length > 0 && <ProposalValue value={extra} />}
     </>
   );
-}
+});

@@ -23,7 +23,8 @@ import type {
   KnowledgeValue,
 } from '@contracts/knowledge.contract';
 import type { ProposalScope } from '../api/analysisProposal.api';
-import { proposalExpectedScope } from '../api/analysisProposal.api';
+import { pickScope } from '@contracts/access.contract';
+import type { WorkspaceScope } from '@contracts/workspace.contract';
 import {
   confirmedApplication,
   proposalSchema,
@@ -97,7 +98,7 @@ export type ProposalSessionState = {
 export class ProposalSession {
   readonly scope: ProposalScope;
   readonly gateway: AnalysisProposalsBridge;
-  readonly execution: ProposalExecutionSession | null;
+  readonly execution: ProposalExecutionSession;
   readonly forms = new ProposalFormDrafts();
   #recoverySlot: RecoverySlot<RecoverySnapshot> | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -122,16 +123,13 @@ export class ProposalSession {
   constructor(
     scope: ProposalScope,
     gateway: AnalysisProposalsBridge,
-    executionGateway?: ProposalExecutionBridge,
+    executionGateway: ProposalExecutionBridge,
   ) {
     this.scope = scope;
     this.gateway = gateway;
-    this.execution = executionGateway
-      ? new ProposalExecutionSession(scope, executionGateway)
-      : null;
-    this.execution?.subscribe((): void => this.#set({}));
-    if (this.execution)
-      this.execution.persistRequest = (): Promise<void> => this.persist();
+    this.execution = new ProposalExecutionSession(scope, executionGateway);
+    this.execution.subscribe((): void => this.#set({}));
+    this.execution.persistRequest = (): Promise<void> => this.persist();
     this.forms.changed = (): void => this.#scheduleSave();
   }
   /** 초기 조회 실패만 다시 확인합니다. 저장 중 충돌한 보호 판본은 교체하지 않습니다. */
@@ -195,7 +193,7 @@ export class ProposalSession {
           recoveryNotice:
             '종료 전 입력과 원래 버전을 복원했습니다. 같은 버전에서 새로 작성한 초안은 유지하고 확인 체크는 초기화했습니다. 현재 서버 후보와 대조한 뒤 선택해 주세요.',
         });
-        if (restored.execution) this.execution?.restore(restored.execution);
+        if (restored.execution) this.execution.restore(restored.execution);
       } else if (this.needsRecoveryRetry) this.#set({ recoveryNotice: null });
       this.#recoverySlot = slot;
       this.#recoveryFailed = false;
@@ -213,6 +211,8 @@ export class ProposalSession {
   async persist(): Promise<void> {
     if (this.#recoveryFailed) throw new Error('recovery_unavailable');
     if (!this.#recoverySlot) return;
+    const { request, detail, executionId, previous } =
+      this.execution.snapshot();
     await this.#recoverySlot.save({
       record: this.#state.record,
       archived: this.#state.archived,
@@ -220,14 +220,7 @@ export class ProposalSession {
       decisionBatch: this.#state.decisionBatch,
       recovery: this.#state.recovery,
       forms: this.forms.snapshot(),
-      execution: this.execution
-        ? {
-            request: this.execution.snapshot().request,
-            detail: this.execution.snapshot().detail,
-            executionId: this.execution.snapshot().executionId,
-            previous: this.execution.snapshot().previous,
-          }
-        : null,
+      execution: { request, detail, executionId, previous },
     });
   }
   /** 타이핑은 짧게 묶어 저장하고 실패를 숨기거나 낡은 버전으로 덮어쓰지 않습니다. */
@@ -302,11 +295,11 @@ export class ProposalSession {
   /** 현재 연결의 범위를 모든 작업에 부착합니다. */
   requestFields(): {
     connectionId: string;
-    expectedScope: ReturnType<typeof proposalExpectedScope>;
+    expectedScope: WorkspaceScope;
   } {
     return {
       connectionId: this.scope.connectionId,
-      expectedScope: proposalExpectedScope(this.scope),
+      expectedScope: pickScope(this.scope),
     };
   }
   /** 결과 유실 시 GET으로만 조회하고 원 요청의 POST를 자동 반복하지 않습니다. */

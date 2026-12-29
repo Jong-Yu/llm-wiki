@@ -20,7 +20,7 @@ function sessionEntry(
   key: string,
   scope: ProposalScope,
   gateway: AnalysisProposalsBridge,
-  executionGateway: ProposalExecutionBridge | undefined,
+  executionGateway: ProposalExecutionBridge,
   document: string,
   proposalId: string,
 ): SessionEntry {
@@ -50,7 +50,7 @@ function sessionEntry(
 /** 현재 허용 범위를 확인하고 복구가 끝난 세션만 열며 늦은 응답은 버립니다. */
 export function useProposalSession(
   gateway: AnalysisProposalsBridge,
-  executionGateway: ProposalExecutionBridge | undefined,
+  executionGateway: ProposalExecutionBridge,
   initialDocument: string,
   initialProposalId: string,
 ): ProposalSessionModel {

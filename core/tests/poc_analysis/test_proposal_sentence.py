@@ -20,20 +20,15 @@ from core.client.proposal_records import read_record, record
 from core.client.semantic_check import run_semantic_check
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes
-from core.modules.access.auth import initialize_auth
-from core.modules.access.policy import AccessPolicy
 from core.modules.analysis_proposals.sentences import (check_fragment, check_target, merge_fragment,
                                                         sentence_ranges, sentence_window)
 from core.modules.analysis_results.diagnostics import empty_report
-from core.modules.extraction_rules.publish import publish
-from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.ontology.store import OntologyStore
-from core.modules.ontology.submission import build_submission_schema
 from core.modules.ontology.validation import _graph
 from core.modules.reviews.store import ReviewStore
 from core.runtime.application import create_application
 from core.runtime.client_platform import private_directory
-from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_access.fixtures import common_rules, isolated_workspace
 from core.tests.poc_analysis.test_segmented_analysis_client import SyntheticAdapter
 
 
@@ -157,22 +152,10 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = root = Path(temp.name).resolve()
-        (root / "data").mkdir()
-        (root / "tenancy").mkdir()
-        config = root / "tenancy/policy.json"
-        config.write_text(json.dumps(dict(version=1, tenants={}, users={})))
-        policy = AccessPolicy(config, root / "data")
-        auth = initialize_auth(policy)
-        user = grant_test_membership(policy, auth.signup("문장 시험"))
+        policy, auth, user = isolated_workspace(root, "문장 시험")
         self.tenant, self.token = user["default_tenant"], user["token"]
         self.store = policy.authorize(self.token, self.tenant, "read").store
-        schema = build_submission_schema()
-        publish(root / "rules", tenant_root=root / "data", ruleset_id="common", ruleset_version="v1",
-                reason="isolated sentence contract", schema=schema, expected_schema=schema)
-        ref = dict(ruleset_id="common", ruleset_version="v1")
-        (root / "rules-policy.json").write_text(json.dumps(dict(version=1, tenants={
-            self.tenant: dict(default=ref, allowed=[ref], revoked=[])})))
-        rules = RulesetRegistry(root / "rules", root / "rules-policy.json", root / "data", expected_schema=schema)
+        rules = common_rules(root, self.tenant)
         app = create_application(policy, auth=auth, rulesets=rules)
         self.app = app
         transport = httpx2.ASGITransport(app=app)

@@ -72,38 +72,6 @@ export function workspacePageBleeds(
   );
 }
 
-/** 직접 주소 진입에서는 대상의 상위 화면을 명시적으로 선택합니다. */
-export function workspaceParentLocation(
-  pathname: string,
-  search: string,
-): string {
-  const query = new URLSearchParams(search);
-  const document = query.get('path') ?? query.get('document');
-  if (pathname === '/templates')
-    return query.get('templateId') && query.get('mode') === 'edit'
-      ? `/templates?templateId=${encodeURIComponent(query.get('templateId') ?? '')}`
-      : '/templates';
-  if (pathname === '/ontology')
-    return document
-      ? `/ontology?path=${encodeURIComponent(document)}`
-      : '/ontology';
-  if (pathname === '/analysis-proposals' && document)
-    return `/document?path=${encodeURIComponent(document)}`;
-  if (
-    pathname === '/document' &&
-    document &&
-    (query.has('mode') || query.has('tab'))
-  )
-    return `/document?path=${encodeURIComponent(document)}`;
-  if (pathname === '/sessions/history') return '/sessions';
-  if (pathname === '/jobs' && /^[a-f0-9]{32}$/.test(query.get('jobId') ?? ''))
-    return `/documents?jobId=${query.get('jobId')}`;
-  if (pathname === '/tasks') return '/documents';
-  if (pathname === '/notifications') return '/notifications';
-  if (pathname === '/artifact' || pathname === '/chat') return '/chat';
-  return '/documents';
-}
-
 /** 화면이 알려 준 제목을 키로 조회합니다. 없으면 undefined입니다. */
 type RouteTitleLookup = (key: string) => string | undefined;
 

@@ -4,6 +4,7 @@
 전달한다. scope는 서버가 확인한 사용자/자료 범위이며 클라이언트가 만들지 않는다.
 """
 
+from anyio import to_thread
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 from core.api.concurrency import run_owned_thread
@@ -49,13 +50,13 @@ async def json_operation(request, tenant, token, model, permission, operation, *
 기존 Store의 CAS와 before_commit 권한 확인을 함께 사용해야 한다.
 """
     with span("authorization"):
-        request.app.state.policy.authorize(token, tenant, permission)
+        await to_thread.run_sync(request.app.state.policy.authorize, token, tenant, permission)
     try:
         if request.query_params:
             raise RequestInputError(422, "invalid_argument", "Put the selected profile and fields in the JSON body.")
         value = await read_json_model(request, model)
         def execute():
-            scope = reauthorize(request, tenant, token, permission, getattr(value, "profile", None))
+            scope = reauthorize(request, tenant, token, permission, value.profile)
             result = operation(scope, value)
             wrap = masked_envelope if permission == "read" else envelope
             return wrap({**result, "access": access_value(scope)})
@@ -64,8 +65,6 @@ async def json_operation(request, tenant, token, model, permission, operation, *
             status = 200 if result["data"].get("replayed") else 201
             return JSONResponse(result, status_code=status, headers={"Cache-Control": "no-store"})
         return result
-    except RequestInputError as error:
-        return error_response(error.status, error.code, error.message)
     except ClientDisconnect:
         return error_response(400, "request_disconnected", "The request was interrupted; inspect current state before retrying.", retry="reconcile")
 

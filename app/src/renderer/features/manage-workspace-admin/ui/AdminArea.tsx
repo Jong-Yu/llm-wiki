@@ -1,43 +1,29 @@
 import { useState } from 'react';
 import type { ChangeEvent, JSX } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import {
-  ArrowLeftIcon,
-  EllipsisIcon,
-  PencilIcon,
-  PlusIcon,
-  SearchIcon,
-  ShieldIcon,
-  UserPlusIcon,
-} from 'lucide-react';
+import { ArrowLeftIcon, PlusIcon, SearchIcon, ShieldIcon } from 'lucide-react';
 import type { AdminOverview } from '@contracts/admin.contract';
 import { cn } from '@renderer/shared/lib/cn';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
   Badge,
   Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
   EmptyState,
   ErrorState,
   Input,
   LoadingRows,
-  NoResults,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
 } from '@renderer/shared/ui/kit';
 import { useAdminOverview } from '../model/useAdminOverview';
-import { shortTime } from '../model/permissions';
+import {
+  adminListPath,
+  adminUserPath,
+  adminWorkspacePath,
+} from '../model/adminPaths';
+import type { AdminTab } from '../model/adminPaths';
 import { AdminHistory } from './AdminHistory';
 import { UserDetail, WorkspaceDetail } from './AdminDetails';
 import {
@@ -46,22 +32,17 @@ import {
   NewWorkspaceDialog,
   RenameWorkspaceDialog,
 } from './AdminForms';
-import {
-  PersonMark,
-  RefreshButton,
-  RowTitle,
-  WorkspaceMark,
-} from './AdminParts';
+import { RefreshButton } from './AdminParts';
+import { UserTable, WaitingTable, WorkspaceTable } from './AdminListTables';
 
 type User = AdminOverview['users'][number];
 type Workspace = AdminOverview['tenants'][number];
-type Tab = 'workspaces' | 'users' | 'waiting' | 'history';
 
-const TABS: readonly Tab[] = ['workspaces', 'users', 'waiting', 'history'];
+const TABS: readonly AdminTab[] = ['workspaces', 'users', 'waiting', 'history'];
 
 /** 주소의 값이 알려진 탭인지 확인합니다. */
-function isTab(value: string | null): value is Tab {
-  return TABS.some((tab: Tab): boolean => tab === value);
+function isTab(value: string | null): value is AdminTab {
+  return TABS.some((tab: AdminTab): boolean => tab === value);
 }
 
 /** 소속 없는 사람(배정 대기)입니다. 요청을 보낸 사람이 먼저, 오래 기다린 순서입니다. */
@@ -73,17 +54,6 @@ function waitingUsers(overview: AdminOverview): User[] {
       const b = right.request?.requested_at ?? '9';
       return a.localeCompare(b);
     });
-}
-
-/** 이름·ID에 찾는 말이 들어 있는지 봅니다(대소문자 무시). */
-function matches(query: string, ...values: readonly string[]): boolean {
-  const needle = query.trim().toLocaleLowerCase();
-  return (
-    needle === '' ||
-    values.some((value: string): boolean =>
-      value.toLocaleLowerCase().includes(needle),
-    )
-  );
 }
 
 type AdminAreaProps = {
@@ -143,13 +113,13 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
     page = workspace ? (
       <WorkspaceDetail {...detailProps} workspace={workspace} />
     ) : (
-      <Missing what="공간" to="/admin?tab=workspaces" />
+      <Missing what="공간" to={adminListPath('workspaces')} />
     );
   else if (userId && !fromWaiting)
     page = user ? (
       <UserDetail {...detailProps} user={user} />
     ) : (
-      <Missing what="사람" to="/admin?tab=users" />
+      <Missing what="사람" to={adminListPath('users')} />
     );
   else
     page = (
@@ -167,7 +137,7 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
     dialog = (
       <NewWorkspaceDialog
         overview={overview}
-        closeTo="/admin?tab=workspaces"
+        closeTo={adminListPath('workspaces')}
         onReload={admin.reload}
         onBackgroundCreated={setCreated}
       />
@@ -178,7 +148,7 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
         key={workspace.id}
         overview={overview}
         workspace={workspace}
-        closeTo={`/admin?workspace=${encodeURIComponent(workspace.id)}`}
+        closeTo={adminWorkspacePath(workspace.id)}
         onReload={admin.reload}
       />
     );
@@ -193,7 +163,7 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
           overview.users.find((item: User): boolean => item.id === member) ??
           null
         }
-        closeTo={`/admin?workspace=${encodeURIComponent(workspace.id)}`}
+        closeTo={adminWorkspacePath(workspace.id)}
         onReload={admin.reload}
       />
     );
@@ -210,9 +180,7 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
         }
         fixedUser={user}
         closeTo={
-          fromWaiting
-            ? '/admin?tab=waiting'
-            : `/admin?user=${encodeURIComponent(user.id)}`
+          fromWaiting ? adminListPath('waiting') : adminUserPath(user.id)
         }
         onReload={admin.reload}
       />
@@ -234,7 +202,9 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
             size="sm"
             onClick={(): void => {
               void navigate(
-                workspaceId ? '/admin?tab=workspaces' : '/admin?tab=users',
+                workspaceId
+                  ? adminListPath('workspaces')
+                  : adminListPath('users'),
               );
             }}
           >
@@ -306,7 +276,7 @@ type AdminListsProps = {
   loading: boolean;
   onReload: () => void;
   /** 배정 대기에서 연 창이 떠 있는 동안 그 탭을 그대로 보입니다. */
-  forcedTab: Tab | null;
+  forcedTab: AdminTab | null;
 };
 
 /** 공간·사용자·배정 대기·변경 기록 네 목록입니다. 문서 목록과 같은 탭·찾기·새로고침 줄을 씁니다. */
@@ -320,32 +290,12 @@ function AdminLists({
   const navigate = useNavigate();
   const [query, setQuery] = useState<string>('');
   const raw = params.get('tab');
-  const tab: Tab = forcedTab ?? (isTab(raw) ? raw : 'workspaces');
+  const tab: AdminTab = forcedTab ?? (isTab(raw) ? raw : 'workspaces');
   const waiting = waitingUsers(overview);
   const requested = waiting.filter(
     (user: User): boolean => user.request !== null,
   );
-  const workspaceName = (id: string): string =>
-    overview.tenants.find((item: Workspace): boolean => item.id === id)
-      ?.display_name ?? id;
-  const workspaces = overview.tenants.filter((item: Workspace): boolean =>
-    matches(query, item.display_name, item.id),
-  );
-  const users = overview.users.filter((item: User): boolean =>
-    matches(query, item.display_name, item.id),
-  );
-  const waitingShown = waiting.filter((item: User): boolean =>
-    matches(query, item.display_name, item.id, item.request?.note ?? ''),
-  );
-  const openWorkspace = (id: string): void => {
-    void navigate(`/admin?workspace=${encodeURIComponent(id)}`);
-  };
-  const openUser = (id: string): void => {
-    void navigate(`/admin?user=${encodeURIComponent(id)}`);
-  };
-  const noMatch = (
-    <NoResults query={query.trim()} onClear={(): void => setQuery('')} />
-  );
+  const clearQuery = (): void => setQuery('');
   return (
     <section
       className="mx-auto grid w-full max-w-page gap-4"
@@ -354,7 +304,7 @@ function AdminLists({
       <HeaderActions>
         <Button
           onClick={(): void => {
-            void navigate('/admin?tab=workspaces&new=workspace');
+            void navigate(`${adminListPath('workspaces')}&new=workspace`);
           }}
         >
           <PlusIcon />새 공간
@@ -408,247 +358,17 @@ function AdminLists({
           </span>
         </div>
         <TabsContent className="mt-0" value="workspaces">
-          {overview.tenants.length === 0 ? (
-            <EmptyState
-              title="공간이 없습니다"
-              description="새 공간을 만들고 사람을 넣어 주세요."
-            />
-          ) : workspaces.length === 0 ? (
-            noMatch
-          ) : (
-            <Table aria-label="공간 목록">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>공간 이름</TableHead>
-                  <TableHead className="w-56">사람</TableHead>
-                  <TableHead className="w-40">
-                    <span className="sr-only">행동</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {workspaces.map((workspace: Workspace): JSX.Element => (
-                  <TableRow key={workspace.id}>
-                    <TableCell>
-                      <RowTitle
-                        media={<WorkspaceMark />}
-                        title={workspace.display_name}
-                        subtitle={`ID · ${workspace.id}`}
-                        onOpen={(): void => openWorkspace(workspace.id)}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      {workspace.member_count === 0 ? (
-                        <Badge variant="warning">사람 없음</Badge>
-                      ) : (
-                        <Badge variant="neutral">
-                          {workspace.member_count}명
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`${workspace.display_name} 열기`}
-                          onClick={(): void => openWorkspace(workspace.id)}
-                        >
-                          열기
-                        </Button>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`${workspace.display_name} 더보기`}
-                            >
-                              <EllipsisIcon />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onSelect={(): void => {
-                                void navigate(
-                                  `/admin?workspace=${encodeURIComponent(workspace.id)}&member=`,
-                                );
-                              }}
-                            >
-                              <UserPlusIcon />
-                              사람 넣기
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onSelect={(): void => {
-                                void navigate(
-                                  `/admin?workspace=${encodeURIComponent(workspace.id)}&rename=1`,
-                                );
-                              }}
-                            >
-                              <PencilIcon />
-                              이름 바꾸기
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
+          <WorkspaceTable
+            overview={overview}
+            query={query}
+            onClear={clearQuery}
+          />
         </TabsContent>
         <TabsContent className="mt-0" value="users">
-          {overview.users.length === 0 ? (
-            <EmptyState title="가입한 사람이 없습니다" />
-          ) : users.length === 0 ? (
-            noMatch
-          ) : (
-            <Table aria-label="사용자 목록">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>이름</TableHead>
-                  <TableHead className="w-56">상태</TableHead>
-                  <TableHead className="w-40">
-                    <span className="sr-only">행동</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {users.map((user: User): JSX.Element => {
-                  const ids = Object.keys(user.memberships);
-                  return (
-                    <TableRow key={user.id}>
-                      <TableCell>
-                        <RowTitle
-                          media={<PersonMark name={user.display_name} />}
-                          title={user.display_name}
-                          subtitle={
-                            ids.length === 0
-                              ? '소속 공간 없음'
-                              : ids.map(workspaceName).join(', ')
-                          }
-                          onOpen={(): void => openUser(user.id)}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <span className="flex flex-wrap gap-1">
-                          {user.admin ? (
-                            <Badge variant="info">관리자</Badge>
-                          ) : null}
-                          {ids.length === 0 ? (
-                            <Badge variant="warning">배정 대기</Badge>
-                          ) : (
-                            <Badge variant="success">공간 {ids.length}곳</Badge>
-                          )}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`${user.display_name} 열기`}
-                            onClick={(): void => openUser(user.id)}
-                          >
-                            열기
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={`${user.display_name} 더보기`}
-                              >
-                                <EllipsisIcon />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                onSelect={(): void => {
-                                  void navigate(
-                                    `/admin?user=${encodeURIComponent(user.id)}&assign=`,
-                                  );
-                                }}
-                              >
-                                <PlusIcon />
-                                공간에 넣기
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
+          <UserTable overview={overview} query={query} onClear={clearQuery} />
         </TabsContent>
         <TabsContent className="mt-0" value="waiting">
-          {waiting.length === 0 ? (
-            <EmptyState
-              title="배정을 기다리는 사람이 없습니다"
-              description="새로 가입한 사람은 공간에 넣기 전까지 여기에 보입니다."
-            />
-          ) : waitingShown.length === 0 ? (
-            noMatch
-          ) : (
-            <Table aria-label="배정 대기 목록">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>이름</TableHead>
-                  <TableHead className="w-56">요청</TableHead>
-                  <TableHead className="w-40">
-                    <span className="sr-only">행동</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {waitingShown.map((user: User): JSX.Element => (
-                  <TableRow key={user.id}>
-                    <TableCell>
-                      <RowTitle
-                        media={<PersonMark name={user.display_name} />}
-                        title={user.display_name}
-                        subtitle={
-                          user.request
-                            ? `${shortTime(user.request.requested_at)}에 요청${
-                                user.request.count > 1
-                                  ? ` · 다시 알림 ${user.request.count - 1}번`
-                                  : ''
-                              }${user.request.note ? ` · “${user.request.note}”` : ''}`
-                            : '아직 요청하지 않았습니다'
-                        }
-                        onOpen={(): void => openUser(user.id)}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      {user.request ? (
-                        <Badge variant="warning">요청함</Badge>
-                      ) : (
-                        <Badge variant="neutral">요청 없음</Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={(): void => {
-                            void navigate(
-                              `/admin?user=${encodeURIComponent(user.id)}&assign=&from=waiting`,
-                            );
-                          }}
-                        >
-                          공간에 넣기
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
+          <WaitingTable waiting={waiting} query={query} onClear={clearQuery} />
         </TabsContent>
         <TabsContent className="mt-0" value="history">
           <AdminHistory overview={overview} />

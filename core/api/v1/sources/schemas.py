@@ -6,7 +6,7 @@
 from typing import Literal
 from pydantic import Field, JsonValue, model_validator
 
-from core.api.schemas import Access, Model, PaginationQuery
+from core.api.schemas import Access, Model, Page, PaginationQuery
 
 
 class EmptyQuery(Model):
@@ -92,14 +92,5 @@ class SourceCatalog(Model):
     access: Access
 
 
-class SourcePage(Model):
-    items: list[dict[str, JsonValue]]
-    scope: dict[str, JsonValue]
-    catalog_revision: str
-    next_cursor: str | None
-    complete: bool
-    truncated: bool
-    skipped: list[dict[str, JsonValue]]
-    scanned: int
-    requires_refresh: bool
-    access: Access
+class SourcePage(Page[dict[str, JsonValue]]):
+    pass

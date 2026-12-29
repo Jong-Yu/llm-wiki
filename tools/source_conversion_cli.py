@@ -6,10 +6,10 @@ import json
 from pathlib import Path
 
 from core.client.analysis import read_token
-from core.client.source_conversion import convert_source, MAX_CONVERSION_SECONDS, MAX_IDLE_SECONDS
+from core.client.source_conversion import convert_source, MAX_CONVERSION_SECONDS, MAX_IDLE_SECONDS, SOURCE_KEYS
 from core.client.source_conversion_formats import diagnostics
 from core.client.transport import AnalysisClientError
-from tools.cli_io import cancellation_file
+from tools.cli_io import AI_PROVIDERS, cancellation_file
 
 
 def emit(value):
@@ -19,8 +19,8 @@ def emit(value):
 def main():
     parser = argparse.ArgumentParser(description="Convert a fixed source on this PC; optionally store its client-reported text.")
     parser.add_argument("--diagnose", action="store_true")
-    for name in ("server", "tenant", "source-id", "source-version", "source-sha256", "registration-revision"):
-        parser.add_argument("--" + name)
+    for name in ("server", "tenant", *SOURCE_KEYS):
+        parser.add_argument("--" + name.replace("_", "-"))
     parser.add_argument("--profile")
     parser.add_argument("--request-id")
     parser.add_argument('--resume-report', action='store_true', help='Resume the same saved report without downloading or converting the original.')
@@ -33,7 +33,7 @@ def main():
     parser.add_argument("--ocr", choices=["auto", "never", "always"], default="auto")
     parser.add_argument("--ocr-language", default="eng")
     parser.add_argument("--page", type=int, help="Re-OCR only this PDF page as an unsubmitted review candidate.")
-    parser.add_argument("--ai-provider", choices=("codex", "claude"),
+    parser.add_argument("--ai-provider", choices=AI_PROVIDERS,
                         help="Read low-confidence and code pictures again with this personal AI.")
     parser.add_argument("--ai-cli")
     parser.add_argument("--ai-model")
@@ -47,7 +47,7 @@ def main():
     if args.diagnose:
         emit({"schema_version": 1, "type": "result", "ok": True, "diagnostics": diagnostics()})
         return
-    for name in ("server", "tenant", "source_id", "source_version", "source_sha256", "registration_revision", "token_file", "work_dir"):
+    for name in ("server", "tenant", *SOURCE_KEYS, "token_file", "work_dir"):
         if getattr(args, name) is None:
             parser.error("--" + name.replace("_", "-") + " is required unless --diagnose is used")
     # 신호는 취소 파일로 바꿔 전달하며 전송 중인 저장 응답을 중간에 버리지 않는다.
@@ -63,7 +63,7 @@ def main():
             if args.resume_report:
                 options['report_sha256'] = args.report_sha256
             result = asyncio.run(execute(base_url=args.server, tenant=args.tenant, token=read_token(args.token_file),
-                source_ref={key: getattr(args, key) for key in ("source_id", "source_version", "source_sha256", "registration_revision")},
+                source_ref={key: getattr(args, key) for key in SOURCE_KEYS},
                 work_dir=args.work_dir, profile=args.profile, request_id=args.request_id, cancel_file=cancel_file,
                 submit=args.submit, ocr=args.ocr, ocr_language=args.ocr_language, timeout=args.timeout,
                 idle_timeout=args.idle_timeout, on_event=emit, **options))

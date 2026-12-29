@@ -72,7 +72,6 @@ def _ledger(owner, raw, cid):
             if event["previous_hash"] != previous_hash or event["hash"] != _hash({key: val for key, val in event.items() if key != "hash"}):
                 raise CorrespondenceValidationError("broken event hash chain")
             schema.text(event["reason"], "reason")
-            schema.instant(event["timestamp"])
             if schema.instant(event["timestamp"]).utcoffset().total_seconds() != 0:
                 raise CorrespondenceValidationError("event timestamp must be UTC")
             _actor(event["actor"])
@@ -158,8 +157,7 @@ def _publish(owner, cid, encoded, existing, cleanup):
     owner.store._mkdir(path.parent)
     with owner.store._staged_file(path.parent, encoded, cleanup) as staged:
         if existing:
-            os.replace(staged.path, path)
-            staged.consumed = True
+            staged.replace(path)
         else:
             os.link(staged.path, path)
 

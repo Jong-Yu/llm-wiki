@@ -9,25 +9,21 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 from core.common.access import access_dict
 
-from core.modules.access.policy import AccessDenied
 from core.modules.knowledge.concepts import ConceptStore
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import require_scope
 from core.mcp.results import _invoke
 
 
 # 조회 도구만 등록한다. 발견/조회 결과가 원문·그래프·검토 기록을 바꾸지는 않는다.
-def _register_concept_tools(server, get_store):
+def _register_concept_tools(server):
     """Register D-040 read assembly only on the authenticated tenant server."""
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
     # 서버가 확인한 actor와 선택 관점을 ConceptStore에 전달한다. getattr은 method 이름에 해당하는 함수를 꺼낸다.
     def invoke(name, method, **arguments):
-        store = get_store()
-        scope = _authorized_scope.get()
-        if scope is None:
-            raise AccessDenied()
-        actor = access_dict(scope)
-        return _invoke(store, name, lambda: getattr(ConceptStore(store, actor=actor), method)(
+        scope = require_scope()
+        store = scope.store
+        return _invoke(store, name, lambda: getattr(ConceptStore(store, actor=access_dict(scope)), method)(
             **arguments, tenant=scope.tenant, policy_revision=scope.policy_revision,
             profile={"profile_id": scope.profile_id, "domain": scope.domain, "viewpoint": scope.viewpoint},
         ))

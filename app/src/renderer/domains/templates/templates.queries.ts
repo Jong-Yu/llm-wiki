@@ -14,8 +14,26 @@ import {
   ReadQueryError,
   useReadQueries,
 } from '@renderer/shared/lib/readQueries';
+import type { ReadQueryCache } from '@renderer/shared/lib/readQueries';
 
-type TemplateCatalog = Extract<TemplateListResult, { ok: true }>['data'];
+export type TemplateCatalog = Extract<TemplateListResult, { ok: true }>['data'];
+
+/** 전체 목록의 캐시 자리이며 별표를 바꾼 뒤에도 같은 자리를 고칩니다. */
+export function templateCatalogKey(
+  cache: ReadQueryCache,
+  session: TemplateSession,
+): readonly unknown[] {
+  return cache.key('templates', session);
+}
+
+/** 템플릿 최신 상세의 캐시 자리이며 저장한 결과도 같은 자리에 넣습니다. */
+export function templateDetailKey(
+  cache: ReadQueryCache,
+  session: TemplateSession,
+  templateId: string | null,
+): readonly unknown[] {
+  return cache.key('template', session, templateId);
+}
 
 /** 공개 범위와 접근 판본을 모두 키에 담아 다른 공간의 템플릿을 재사용하지 않습니다. */
 export function useTemplateCatalogQuery(
@@ -27,8 +45,8 @@ export function useTemplateCatalogQuery(
   return useQuery({
     queryKey:
       search === undefined
-        ? cache.key('templates', session)
-        : cache.key('templates', session, 'search', search),
+        ? templateCatalogKey(cache, session)
+        : [...templateCatalogKey(cache, session), 'search', search],
     enabled: !snapshot.failure && search !== '',
     queryFn: async ({
       signal,
@@ -48,21 +66,16 @@ export function useTemplateQuery(
   session: TemplateSession,
   templateId: string | null,
   gateway: TemplatesBridge,
-  revision?: string,
 ): UseQueryResult<TemplateDetail, Error> {
   const { cache, snapshot } = useReadQueries();
   return useQuery({
-    queryKey: cache.key('template', session, templateId, revision),
+    queryKey: templateDetailKey(cache, session, templateId),
     enabled: !!templateId && !snapshot.failure,
     queryFn: async ({
       signal,
     }: QueryFunctionContext): Promise<TemplateDetail> => {
       if (!templateId) throw new Error('템플릿을 선택해 주세요.');
-      const result = await gateway.read({
-        ...session,
-        templateId,
-        ...(revision ? { revision } : {}),
-      });
+      const result = await gateway.read({ ...session, templateId });
       signal.throwIfAborted();
       if (!result.ok) throw new ReadQueryError(result.error);
       return result.data;

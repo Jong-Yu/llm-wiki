@@ -1,8 +1,8 @@
 import { pickScope } from '@contracts/access.contract';
 import { notificationLocationKey } from '@contracts/notifications.contract';
-import type { NotificationLocation } from '@contracts/notifications.contract';
 import type {
   NotificationDetailResult,
+  NotificationLocation,
   NotificationSession,
   NotificationWorkflow,
 } from '@contracts/notifications.contract';
@@ -12,13 +12,94 @@ export type NotificationDetail = Extract<
   NotificationDetailResult,
   { ok: true }
 >['data'];
-type ConversionUnit = NonNullable<
+export type ConversionUnit = NonNullable<
   NotificationDetail['conversion']
 >['manifest']['units'][number];
 export type ReviewPage = NotificationWorkflow['pages'][number];
 
-// 전체 입력·제출 때 매 셀마다 보고를 다시 훑지 않도록 불변 단위 목록별로 ID만 색인합니다.
-const unitIds = new WeakMap<ConversionUnit[], Set<string>>();
+type Correction = NotificationDetail['corrections'][number];
+
+/** 받은 목록은 바뀌지 않으므로, 문서 전체를 합칠 때 쪽마다 다시 훑지 않게 목록마다 한 번만 색인합니다. */
+function indexed<Item extends object, Index>(
+  build: (items: Item[]) => Index,
+): (items: Item[]) => Index {
+  const cache = new WeakMap<Item[], Index>();
+  return (items: Item[]): Index => {
+    let index = cache.get(items);
+    if (index === undefined) {
+      index = build(items);
+      cache.set(items, index);
+    }
+    return index;
+  };
+}
+
+/** 같은 키의 항목을 원래 순서대로 묶습니다. */
+function grouped<Item>(
+  items: Item[],
+  key: (item: Item) => string,
+): Map<string, Item[]> {
+  const groups = new Map<string, Item[]>();
+  for (const item of items) {
+    const name = key(item);
+    const group = groups.get(name);
+    if (group) group.push(item);
+    else groups.set(name, [item]);
+  }
+  return groups;
+}
+
+function correctionKey(
+  location: string,
+  reference: Correction['correction_ref'],
+): string {
+  return JSON.stringify([
+    location,
+    reference.correction_id,
+    reference.correction_revision,
+  ]);
+}
+
+const pagesByLocation = indexed(
+  (pages: ReviewPage[]): Map<string, ReviewPage[]> =>
+    grouped(pages, notificationLocationKey),
+);
+const correctionsByReference = indexed(
+  (corrections: Correction[]): Map<string, Correction[]> =>
+    grouped(corrections, (entry: Correction): string =>
+      correctionKey(notificationLocationKey(entry), entry.correction_ref),
+    ),
+);
+const unitsById = indexed(
+  (units: ConversionUnit[]): Map<string, ConversionUnit[]> =>
+    grouped(units, (unit: ConversionUnit): string => unit.unit_id),
+);
+const unitsByLocation = indexed(
+  (units: ConversionUnit[]): Map<string, ConversionUnit[]> =>
+    grouped(units, (unit: ConversionUnit): string =>
+      notificationLocationKey(unitLocation(unit)),
+    ),
+);
+
+/** 한 쪽만 담은 변환 단위는 쪽 번호로, 나머지는 단위 ID로 가리킵니다. */
+export function unitLocation(unit: ConversionUnit): NotificationLocation {
+  const { location } = unit;
+  return location.kind === 'pages' &&
+    location.start === location.end &&
+    location.start
+    ? { page: location.start }
+    : { unit_id: unit.unit_id };
+}
+
+/** 모든 항목이 쪽 번호를 가질 때만 쪽 순서로 놓습니다. 섞여 있으면 원래 순서를 지킵니다. */
+export function sortByPage<Item extends { page?: number }>(
+  entries: Item[],
+): void {
+  if (entries.every((entry: Item): boolean => entry.page !== undefined))
+    entries.sort(
+      (left: Item, right: Item): number => (left.page ?? 0) - (right.page ?? 0),
+    );
+}
 
 /** 현재 사용자와 정책 판본을 모든 보호된 알림 요청에 고정합니다. */
 export function notificationSession(
@@ -99,20 +180,16 @@ export function contentText(
   const key = notificationLocationKey(location);
   if (!location.whole_document && overrides?.[key] !== undefined)
     return overrides[key];
-  const reference = detail.workflow.pages.find(
-    (entry: ReviewPage): boolean => notificationLocationKey(entry) === key,
-  )?.correction_ref;
+  const reference = pagesByLocation(detail.workflow.pages).get(key)?.[0]
+    ?.correction_ref;
   if (!reference)
     return location.whole_document
       ? selectedDocumentText(detail, overrides)
       : originalContentText(detail, location);
-  const matches = detail.corrections.filter(
-    (entry: NotificationDetail['corrections'][number]): boolean =>
-      notificationLocationKey(entry) === key &&
-      entry.correction_ref.correction_id === reference.correction_id &&
-      entry.correction_ref.correction_revision ===
-        reference.correction_revision,
-  );
+  const matches =
+    correctionsByReference(detail.corrections).get(
+      correctionKey(key, reference),
+    ) ?? [];
   return matches.length === 1 ? (matches[0]?.content ?? null) : null;
 }
 
@@ -124,12 +201,7 @@ function selectedDocumentText(
   if (!detail.conversion) return null;
   const locations = new Map<string, NotificationLocation>();
   for (const unit of detail.conversion.manifest.units) {
-    const location: NotificationLocation =
-      unit.location.kind === 'pages' &&
-      unit.location.start === unit.location.end &&
-      unit.location.start
-        ? { page: unit.location.start }
-        : { unit_id: unit.unit_id };
+    const location = unitLocation(unit);
     // 같은 페이지에 여러 단위가 있어도 page 조회가 합친 문자열은 한 번만 넣습니다.
     locations.set(notificationLocationKey(location), location);
   }
@@ -147,15 +219,7 @@ function selectedDocumentText(
   }
   const selected = [...locations.values()];
   // 서버의 유효 입력과 같이 PDF 누락 페이지는 실제 페이지 번호 사이에 끼웁니다.
-  if (
-    selected.every(
-      (location: NotificationLocation): boolean => location.page !== undefined,
-    )
-  )
-    selected.sort(
-      (left: NotificationLocation, right: NotificationLocation): number =>
-        (left.page ?? 0) - (right.page ?? 0),
-    );
+  sortByPage(selected);
   const contents = selected.map(
     (location: NotificationLocation): string | null =>
       contentText(detail, location, overrides),
@@ -173,29 +237,12 @@ export function originalContentText(
 ): string | null {
   const conversion = detail.conversion;
   if (!conversion) return null;
-  if (location.unit_id !== undefined && !location.whole_document) {
-    const list = conversion.manifest.units;
-    let ids = unitIds.get(list);
-    if (!ids) {
-      ids = new Set(list.map((unit: ConversionUnit): string => unit.unit_id));
-      unitIds.set(list, ids);
-    }
-    if (!ids.has(location.unit_id)) return null;
-    if (ids.size === list.length) {
-      const content = conversion.components[location.unit_id];
-      return typeof content === 'string' ? content : null;
-    }
-  }
-  const units = conversion.manifest.units.filter(
-    (unit: ConversionUnit): boolean =>
-      location.whole_document
-        ? true
-        : location.unit_id !== undefined
-          ? unit.unit_id === location.unit_id
-          : unit.location.kind === 'pages' &&
-            unit.location.start === location.page &&
-            unit.location.end === location.page,
-  );
+  const all = conversion.manifest.units;
+  const units = location.whole_document
+    ? all
+    : ((location.unit_id !== undefined
+        ? unitsById(all).get(location.unit_id)
+        : unitsByLocation(all).get(notificationLocationKey(location))) ?? []);
   if (!units.length) return null;
   const contents = units.map(
     (unit: ConversionUnit): string | undefined =>

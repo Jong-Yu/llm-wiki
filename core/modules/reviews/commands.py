@@ -9,31 +9,29 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 from copy import deepcopy
-from hashlib import sha256
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
 from . import contracts
 from .contracts import ReviewConflictError, ReviewValidationError
-from .values import _token, _reason, _actor, _input, _target_entities
-from .state import _is_policy, _epoch
+from .values import _token, _reason, _actor, _input, _targets_of
+from .state import _is_policy, _epoch, _saved_tokens
 
 
 def _append_locked(self, document, source, graph_raw, ledger, tokens, event, before_commit, cleanup_failures):
-    """쓰기 잠금 안에서 새 이벤트를 원장에 더해 검증한 뒤 공개하고, 저장된 상태를 다시 읽어 돌려준다."""
+    """쓰기 잠금 안에서 새 이벤트를 원장에 더해 검증한 뒤 공개하고, 저장된 상태를 돌려준다."""
     actor = event["actor"]
     event["hash"] = _hash(event)
     ledger["events"].append(event)
     # 공개 전에 새 이벤트까지 포함한 원장을 실제 읽기 경로로 검증한다.
     self._ledger(_encode(ledger), document)
-    self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
+    snapshot = self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
     self._validate_all_layers(source, graph_raw, ledger, tokens)
     # 긴 검증이나 잠금 대기 사이에 바뀐 권한도 실제 파일 공개 직전에 다시 확인한다.
     if before_commit is not None:
         before_commit()
     encoded = self._commit_locked(document, ledger, cleanup_failures)
-    tokens["review_revision"] = sha256(encoded).hexdigest()
-    tokens["state_revision"] = _hash({key: value for key, value in tokens.items() if key != "state_revision"})
-    return self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
+    # 공개한 원장은 위에서 검증한 원장 그대로이므로 저장으로 달라진 판본만 바꾼다.
+    return {**snapshot, **_saved_tokens(tokens, encoded)}
 
 
 def _mutate(self, document, *, action, claim_id, event_id, expected_state_revision,
@@ -51,7 +49,7 @@ def _mutate(self, document, *, action, claim_id, event_id, expected_state_revisi
             if tokens["state_revision"] != expected_state_revision:
                 raise ReviewConflictError(document, expected_state_revision, tokens["state_revision"])
             snapshot = self._render(source, graph_raw, ledger, tokens, policies=False)
-            if snapshot["status"] != "ready" or snapshot["machine_graph"].get("schema_version") not in (3, 4, 5, 6):
+            if snapshot["status"] != "ready" or snapshot["machine_graph"].get("schema_version") not in contracts.SCHEMA_VERSIONS:
                 raise ReviewValidationError("Review requires a current v3, v4 or v5 extraction")
             undone = None
             if action == "undo":
@@ -75,12 +73,9 @@ def _mutate(self, document, *, action, claim_id, event_id, expected_state_revisi
                     if action == "accept" and claim["collection"] == "relation_candidates":
                         value = {key: item for key, item in value.items() if key not in {"id", "reason", "question"}}
                     after["value"] = self._normalize(source, snapshot["machine_graph"], claim["collection"], value)
-            entities = _target_entities(claim["value"], snapshot["machine_graph"]["entities"])
             # A correction may refer to another existing source entity. Its
             # snapshot is retained too, so history remains readable after IDs change.
-            for entity in _target_entities(before["value"], snapshot["machine_graph"]["entities"]) + _target_entities(after["value"], snapshot["machine_graph"]["entities"]):
-                if entity["id"] not in {item["id"] for item in entities}:
-                    entities.append(entity)
+            entities = _targets_of((claim["value"], before["value"], after["value"]), snapshot["machine_graph"]["entities"])
             event = {"id": uuid4().hex, "action": action, "claim_id": claim_id,
                      "collection": claim["collection"], "target": {"claim": deepcopy(claim["value"]), "entities": entities},
                      "before": before, "after": after, "reason": reason, "actor": deepcopy(actor),

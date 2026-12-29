@@ -17,6 +17,7 @@ import {
   restartComparison,
   stopComparison,
 } from '../api/knowledgeComparisons.api';
+import type { ComparisonDetail } from '../api/knowledgeComparisons.api';
 import { readSessionScope, SessionScopeError } from '../api/aiSessions.api';
 
 type ComparisonState = {
@@ -45,8 +46,9 @@ export function useKnowledgeComparisons(
   const [selectedId, setSelectedId] = useState<string | null>(
     initialComparisonId ?? null,
   );
-  const [detail, setDetail] = useState<KnowledgeComparisonDetail | null>(null);
-  const [local, setLocal] = useState<KnowledgeComparisonLocal | null>(null);
+  const [opened, setOpened] = useState<ComparisonDetail | null>(null);
+  const detail = opened?.comparison ?? null;
+  const local = opened?.local ?? null;
   const [incomplete, setIncomplete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,16 +94,14 @@ export function useKnowledgeComparisons(
         setIncomplete(page.incomplete);
         selected.current = id;
         setSelectedId(id);
-        setDetail(result?.comparison ?? null);
-        setLocal(result?.local ?? null);
+        setOpened(result);
         setError(null);
       } catch (cause: unknown) {
         if (serial !== generation.current) return;
         if (cause instanceof SessionScopeError) {
           setOperationError(null);
           setItems([]);
-          setDetail(null);
-          setLocal(null);
+          setOpened(null);
         }
         setError(
           cause instanceof Error
@@ -133,8 +133,7 @@ export function useKnowledgeComparisons(
       selected.current = null;
       setSelectedId(null);
       setItems([]);
-      setDetail(null);
-      setLocal(null);
+      setOpened(null);
       setBusy(false);
       setError('연결이 변경되었습니다. 현재 작업 공간에서 다시 확인해 주세요.');
     };
@@ -194,15 +193,13 @@ export function useKnowledgeComparisons(
             })
           : await stopComparison(request);
       if (operation.current !== owner) return;
-      setDetail(result.comparison);
-      setLocal(result.local);
+      setOpened(result);
     } catch (cause: unknown) {
       if (operation.current === owner) {
         if (cause instanceof SessionScopeError) {
           owner.refresh = false;
           setItems([]);
-          setDetail(null);
-          setLocal(null);
+          setOpened(null);
         }
         setOperationError(
           cause instanceof Error
@@ -236,8 +233,7 @@ export function useKnowledgeComparisons(
       setOperationError(null);
       selected.current = id;
       setSelectedId(id);
-      setDetail(null);
-      setLocal(null);
+      setOpened(null);
       void read();
     },
     restart: (): Promise<void> => act('restart'),

@@ -3,7 +3,7 @@ import { requestChat } from './knowledgeChat.api';
 import { termNamesSchema } from '../model/termNames';
 import type { TermAnswer, TermNames } from '../model/termNames';
 
-/** 아직 사람에게 묻지 않은 용어 이름을 읽습니다. */
+/** 확인이 필요한 용어 짝과 이미 남긴 답을 함께 읽습니다. */
 export async function readTermNames(
   session: QuestionSession,
 ): Promise<TermNames[]> {

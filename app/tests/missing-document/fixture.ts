@@ -85,12 +85,17 @@ export async function createFixture(
     execute: (request: unknown): Promise<WorkspaceResult> =>
       api.execute(parseWorkspaceRequest(request)),
     wiki: async (): Promise<string[]> => {
-      const value = await connection.listDocuments({
-        connectionId: local.active.connectionId,
-        limit: 50,
-        cursor: null,
-      });
-      assert(value.ok);
+      const read = (): Promise<DocumentListResult> =>
+        connection.listDocuments({
+          connectionId: local.active.connectionId,
+          limit: 50,
+          cursor: null,
+        });
+      let value = await read();
+      // 화면이 같은 연결로 목록을 새로 읽으면 앞선 요청은 취소됩니다.
+      while (!value.ok && value.error.code === 'superseded')
+        value = await read();
+      assert(value.ok, value.ok ? '' : JSON.stringify(value.error));
       return value.data.items
         .filter(
           (item: DocumentListItem): item is Extract<DocumentListItem, { kind: 'wiki' }> =>

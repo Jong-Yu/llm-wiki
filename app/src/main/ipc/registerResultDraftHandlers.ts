@@ -13,7 +13,7 @@ export function registerResultDraftHandlers(
   getWindow: () => BrowserWindow | null,
   rendererLocation: string,
   service: ResultDraftService,
-): () => void {
+): void {
   ipcMain.handle(
     RESULT_DRAFT_CHANNELS.execute,
     async (
@@ -41,5 +41,4 @@ export function registerResultDraftHandlers(
       return service.execute(parsed.data);
     },
   );
-  return (): void => ipcMain.removeHandler(RESULT_DRAFT_CHANNELS.execute);
 }

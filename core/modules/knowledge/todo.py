@@ -17,12 +17,8 @@ MAX_DOCUMENT_CHIPS = 50
 
 
 def todo_kind(item):
-    """검토함 항목 종류를 할 일 종류 셋으로 묶는다(앱의 종류 거르기와 같은 기준)."""
-    if item["kind"] == "content_check":
-        return "content"
-    if item["kind"] == "document_graph":
-        return "extract"
-    return "relation"
+    """검토함 항목을 할 일 종류로 묶는다(앱의 종류 거르기와 같은 기준). 내용 확인(content)은 알림에서 따로 더한다."""
+    return "extract" if item["kind"] == "document_graph" else "relation"
 
 
 def _instant(value):

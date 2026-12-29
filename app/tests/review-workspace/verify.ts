@@ -43,21 +43,15 @@ function checkDocumentEdges(): void {
     edge('cd', 'c', 'd'),
   ];
   const graph = { concepts, assertions };
-  const focused = buildOntologyLayout(graph, concepts[0], 1, new Set());
+  const focused = buildOntologyLayout(graph, concepts[0], 1);
   assert.deepEqual(
     focused.edges.map((edge: LayoutEdge): string => edge.key),
     ['ab', 'ac', 'bc', 'ba', 'aa'],
   );
-  assert.equal(focused.relationCounts[0].count, 5);
-  assert.equal(buildOverviewLayout(graph, new Set()).edges.length, 6);
+  assert.equal(buildOverviewLayout(graph).edges.length, 6);
   assert.equal(
-    buildOntologyLayout(graph, concepts[0], 2, new Set()).edges.length,
+    buildOntologyLayout(graph, concepts[0], 2).edges.length,
     6,
-  );
-  assert.equal(
-    buildOntologyLayout(graph, concepts[0], 1, new Set(['다른 관계'])).edges
-      .length,
-    0,
   );
 
   for (const target of ['b', 'a']) {
@@ -68,8 +62,8 @@ function checkDocumentEdges(): void {
       ),
     };
     for (const layout of [
-      buildOverviewLayout(parallel, new Set()),
-      buildOntologyLayout(parallel, concepts[0], 1, new Set()),
+      buildOverviewLayout(parallel),
+      buildOntologyLayout(parallel, concepts[0], 1),
     ]) {
       assert.equal(
         new Set(layout.edges.map((edge: LayoutEdge): string => edge.path)).size,

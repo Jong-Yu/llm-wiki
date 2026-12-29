@@ -189,21 +189,18 @@ export function TemplateThumb({
     <div
       className={cn(
         frame,
-        'grid place-content-center justify-items-center gap-1 text-muted-foreground',
-        large && 'aspect-[4/3]',
+        'grid aspect-[4/3] place-content-center justify-items-center gap-1 text-muted-foreground',
       )}
     >
-      <FileText aria-hidden="true" className={large ? 'size-8' : 'size-6'} />
+      <FileText aria-hidden="true" className="size-8" />
       <span className="text-xs font-medium">
         {templateFileType(template.filename)}
       </span>
-      {large && (
-        <span className="text-xs">
-          {template.thumbnail === null
-            ? '첫 장 그림이 없습니다'
-            : '첫 장 그림을 불러오지 못했습니다'}
-        </span>
-      )}
+      <span className="text-xs">
+        {template.thumbnail === null
+          ? '첫 장 그림이 없습니다'
+          : '첫 장 그림을 불러오지 못했습니다'}
+      </span>
     </div>
   );
 }

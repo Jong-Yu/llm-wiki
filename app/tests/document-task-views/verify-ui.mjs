@@ -155,10 +155,6 @@ try {
   await page.goto(
     `${pathToFileURL(file).href}#/documents?taskId=${'7'.repeat(32)}`,
   );
-  await expect(page.getByRole('tab', { name: '현재 작업' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
   await expect(page.locator('[data-stage]')).toHaveCount(0);
   await expect(page.locator('[data-progress-focus]')).toContainText(
     '저장한 문서',
@@ -207,7 +203,7 @@ try {
     .click();
   await page.getByRole('link', { name: '작업으로 돌아가기' }).click();
   assert.equal(page.url(), serverUrl);
-  await page.getByRole('tab', { name: '처리 기록', exact: true }).click();
+  await page.getByRole('link', { name: '처리 기록', exact: true }).click();
   await page.getByRole('link', { name: '작업으로 돌아가기' }).click();
   assert.equal(page.url(), serverUrl);
   await expect(page.locator('[data-action-count]')).toHaveText(
@@ -243,7 +239,7 @@ try {
       await page.goto(
         `${pathToFileURL(file).href}#/documents?taskId=${'8'.repeat(32)}`,
       );
-      await expect(page.getByRole('heading', { level: 1 })).toContainText(
+      await expect(page.locator('[data-task-detail]')).toContainText(
         '아키텍처 검토 자료',
       );
       assert.equal(
@@ -374,8 +370,9 @@ try {
       local ? '실패' : '확인 필요',
     );
     if (local) {
+      // 탭 표시와 탭 내용이 각각 읽어도 고른 기록은 하나여야 합니다.
       await expect
-        .poll(() => page.evaluate(() => window.selectedTasks))
+        .poll(() => page.evaluate(() => [...new Set(window.selectedTasks)]))
         .toEqual(['a'.repeat(32)]);
     } else {
       await expect

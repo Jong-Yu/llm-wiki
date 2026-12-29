@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import {
+  matchesGlossaryInput,
   ontologyNeighborPageSchema,
   ontologySearchPageSchema,
   ontologyTypesPageSchema,
@@ -18,10 +19,8 @@ import type {
 import { sameAccess } from '@contracts/connection.contract';
 import type { WorkspaceRequest } from '@contracts/workspace.contract';
 import { workspaceGateway } from '@renderer/platform/workspace';
-import {
-  validateOntologyScope,
-  workspaceScopeForOntology,
-} from './ontologyMap.api';
+import { pickScope } from '@contracts/access.contract';
+import { validateOntologyScope } from './ontologyScope.api';
 import type {
   OntologyOutcome,
   OntologyScope,
@@ -50,7 +49,7 @@ async function executePage<T>(
     const result = await workspaceGateway.execute({
       ...request,
       connectionId: scope.connectionId,
-      expectedScope: workspaceScopeForOntology(scope),
+      expectedScope: pickScope(scope),
     });
     const after = await validateOntologyScope(scope);
     if (!after.ok) return after;
@@ -104,14 +103,7 @@ export async function loadOntologyGlossary(
     ontologyGlossaryCardSchema,
   );
   if (!result.ok) return result;
-  if (
-    result.data.document.document !== input.document ||
-    result.data.entity.id !== input.entity_id ||
-    result.data.document.state_revision !== input.expected_state_revision ||
-    (result.data.source_passage !== null &&
-      result.data.source_passage.source_revision !==
-        result.data.document.source_revision)
-  )
+  if (!matchesGlossaryInput(result.data, input))
     return {
       ok: false,
       error: {

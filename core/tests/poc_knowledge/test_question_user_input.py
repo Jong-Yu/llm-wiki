@@ -13,20 +13,12 @@ from core.modules.personal.question_basis import QuestionBasisStore
 from core.modules.personal.question_interaction import pending_clarification, validate_clarification
 from core.modules.personal.store import PersonalStore
 from core.modules.templates.store import TemplateStore
-from core.tests.poc_knowledge import test_question_grounding as helpers
-from core.tests.poc_mcp.test_server_integration import ServerFixture
+from core.tests.poc_knowledge.question_http import QuestionHTTP
 
 
-class QuestionUserInputTests(ServerFixture):
-    post = helpers.QuestionGroundingHTTPTests.post
-    get = helpers.QuestionGroundingHTTPTests.get
-    conversation = helpers.QuestionGroundingHTTPTests.conversation
-
+class QuestionUserInputTests(QuestionHTTP):
     def setUp(self):
         super().setUp()
-        self.scope = self.policy.authorize(self.token, self.tenant, "read")
-        self.store = self.scope.store
-        self.base_url = f"/api/v1/tenants/{self.tenant}"
         self.store.save("a.md", "# A\nA uses B.\n", expected_revision=None)
         self.context = {"documents": ["a.md"], "required_documents": [], "mode": "on_demand",
                         "retrieval_scope": "selected"}
@@ -78,7 +70,7 @@ class QuestionUserInputTests(ServerFixture):
 
     def test_wait_releases_lease_and_resume_keeps_original_question_basis_and_template(self):
         template = TemplateStore(self.scope).save(request_id=uuid4().hex, name="보고서", instructions="조건을 보존하세요",
-            filename="form.txt", content=b"Title: {{title}}", before_commit=lambda: None)["template"]
+            filename="form.txt", content=b"Title: {{title}}", before_commit=lambda: None)[0]["template"]
         reference = {key: template[key] for key in ("id", "revision")}
         initial = self.start(template_ref=reference)
         conversation, answer = self.ask(initial)

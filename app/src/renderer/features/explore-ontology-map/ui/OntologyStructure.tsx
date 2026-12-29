@@ -36,8 +36,9 @@ import {
 import { ontologyTypes } from '../model/ontologyLabels';
 import type { OntologyScope } from '../model/ontologyMap.types';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
-import { typeColor, typeIcon } from './OntologyGraphCanvas';
-import { explorationLabel } from '../model/useOntologyExploration';
+import { typeColor, typeIcon } from '../model/ontologyMapStyle';
+import { OntologyTypeLabel } from './OntologyTypeLabel';
+import { explorationLabel } from '../model/explorationGraph';
 import { predicateText } from '../model/buildOntologyGraph';
 import styles from './OntologyStructure.module.scss';
 
@@ -108,8 +109,6 @@ export function OntologyStructure({
   const current =
     shown.find((row: ConceptRow): boolean => rowKey(row) === picked) ??
     shown[0];
-  const notes = useQuery(ontologyConceptNotesOptions(scope, current?.concept));
-  const definition = conceptDefinition(notes.data);
   const pendingTotal = shown.reduce(
     (sum: number, row: ConceptRow): number => sum + (row.pending_count ?? 0),
     0,
@@ -157,7 +156,6 @@ export function OntologyStructure({
                   data-slot="map-control"
                   type="button"
                   aria-pressed={selected === item.value}
-                  disabled={item.value !== null && item.count === 0}
                   onClick={(): void => setSelected(item.value)}
                   className={cn(
                     styles.typeItem,
@@ -313,18 +311,11 @@ export function OntologyStructure({
                       </button>
                     </TableCell>
                     <TableCell>
-                      <span
-                        className="inline-flex items-center gap-1 text-xs"
-                        style={{ color: typeColor(row.concept.type) }}
-                      >
-                        {((): JSX.Element => {
-                          const RowIcon = typeIcon(row.concept.type);
-                          return (
-                            <RowIcon aria-hidden="true" className="size-3.5" />
-                          );
-                        })()}
-                        {typeLabel(row.concept.type)}
-                      </span>
+                      <OntologyTypeLabel
+                        type={row.concept.type}
+                        label={typeLabel(row.concept.type)}
+                        className="inline-flex gap-1 font-normal"
+                      />
                     </TableCell>
                     <TableCell className="tabular-nums">
                       {row.relation_count}
@@ -370,115 +361,118 @@ export function OntologyStructure({
         className="flex min-h-0 flex-col gap-4 overflow-auto p-4 text-sm"
       >
         {current && (
-          <>
-            <div className="grid gap-1">
-              <span
-                className="flex items-center gap-2 text-xs font-medium"
-                style={{ color: typeColor(current.concept.type) }}
-              >
-                {((): JSX.Element => {
-                  const Kicker = typeIcon(current.concept.type);
-                  return <Kicker aria-hidden="true" className="size-3.5" />;
-                })()}
-                {typeLabel(current.concept.type)}
-              </span>
-              <h2 className="m-0 text-lg font-semibold">
-                {current.concept.name}
-              </h2>
-            </div>
-            <dl className="m-0 grid grid-cols-[88px_1fr] gap-y-2">
-              <dt className="text-muted-foreground">유형</dt>
-              <dd className="m-0">{typeLabel(current.concept.type)}</dd>
-              <dt className="text-muted-foreground">문서</dt>
-              <dd className="m-0 break-words">
-                {documentDisplayName(current.concept.document)}
-              </dd>
-              <dt className="text-muted-foreground">속성</dt>
-              <dd className="m-0">{current.concept.attribute_count}</dd>
-              {/* 시안 OE-05 ‘정의’: 정의문 대신 개념이 나온 원문 구절을 보입니다(D-186). */}
-              {definition && (
-                <>
-                  <dt className="text-muted-foreground">정의</dt>
-                  <dd className="m-0 leading-6" title="개념이 나온 원문 구절">
-                    {definition}
-                  </dd>
-                </>
-              )}
-            </dl>
-            <div className="grid gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                관계 {current.relation_count}
-              </span>
-              {current.previews.map(
-                (preview: OntologyMapPreview, index: number): JSX.Element => {
-                  const OriginIcon = originIcons[preview.origin];
-                  return (
-                    <div
-                      key={`${preview.label}:${preview.other_name}:${index}`}
-                      className="flex items-center gap-2 rounded-md border px-2 py-0.5"
-                    >
-                      <span className="truncate">{preview.other_name}</span>
-                      <ArrowRight
-                        aria-hidden="true"
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                      <span className="truncate">
-                        {explorationLabel(preview)}
-                      </span>
-                      <OriginIcon
-                        aria-label={originLabels[preview.origin]}
-                        className="ml-auto size-3.5 shrink-0 text-muted-foreground"
-                      />
-                    </div>
-                  );
-                },
-              )}
-            </div>
-            {notes.data && notes.data.comments.length > 0 && (
-              // 시안 OE-05 ‘의견’: 이 개념이 걸린 판단에 사람이 적은 사유입니다(D-186).
-              <div className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  의견 {notes.data.comments.length}
-                </span>
-                {notes.data.comments.map(
-                  (
-                    item: OntologyGlossaryCard['comments'][number],
-                    index: number,
-                  ): JSX.Element => (
-                    <div
-                      key={`${item.timestamp ?? ''}-${index}`}
-                      className="rounded-md bg-muted p-2 leading-6"
-                    >
-                      {item.reason}
-                      {item.user_id ? (
-                        <span className="text-muted-foreground">
-                          {' '}
-                          —{' '}
-                          {scope?.userId === item.user_id
-                            ? scope.displayName &&
-                              scope.displayName !== scope.userId
-                              ? scope.displayName
-                              : '나'
-                            : '검토자'}
-                        </span>
-                      ) : null}
-                    </div>
-                  ),
-                )}
-              </div>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start"
-              onClick={(): void => onOpen(current.concept)}
-            >
-              지도에서 보기
-            </Button>
-          </>
+          <ConceptPreview scope={scope} row={current} onOpen={onOpen} />
         )}
       </aside>
     </div>
+  );
+}
+
+type ConceptPreviewProps = OntologyStructureProps & { row: ConceptRow };
+
+/** 표에서 고른 개념의 정보·정의·관계 미리보기와 판단 사유입니다. */
+function ConceptPreview({
+  scope,
+  row,
+  onOpen,
+}: ConceptPreviewProps): JSX.Element {
+  const { concept } = row;
+  const type = typeLabel(concept.type);
+  const notes = useQuery(ontologyConceptNotesOptions(scope, concept));
+  const definition = conceptDefinition(notes.data);
+  return (
+    <>
+      <div className="grid gap-1">
+        <OntologyTypeLabel type={concept.type} label={type} />
+        <h2 className="m-0 text-lg font-semibold">{concept.name}</h2>
+      </div>
+      <dl className="m-0 grid grid-cols-[88px_1fr] gap-y-2">
+        <dt className="text-muted-foreground">유형</dt>
+        <dd className="m-0">{type}</dd>
+        <dt className="text-muted-foreground">문서</dt>
+        <dd className="m-0 break-words">
+          {documentDisplayName(concept.document)}
+        </dd>
+        <dt className="text-muted-foreground">속성</dt>
+        <dd className="m-0">{concept.attribute_count}</dd>
+        {/* 시안 OE-05 ‘정의’: 정의문 대신 개념이 나온 원문 구절을 보입니다(D-186). */}
+        {definition && (
+          <>
+            <dt className="text-muted-foreground">정의</dt>
+            <dd className="m-0 leading-6" title="개념이 나온 원문 구절">
+              {definition}
+            </dd>
+          </>
+        )}
+      </dl>
+      <div className="grid gap-1">
+        <span className="text-xs font-medium text-muted-foreground">
+          관계 {row.relation_count}
+        </span>
+        {row.previews.map(
+          (preview: OntologyMapPreview, index: number): JSX.Element => {
+            const OriginIcon = originIcons[preview.origin];
+            return (
+              <div
+                key={`${preview.label}:${preview.other_name}:${index}`}
+                className="flex items-center gap-2 rounded-md border px-2 py-0.5"
+              >
+                <span className="truncate">{preview.other_name}</span>
+                <ArrowRight
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+                <span className="truncate">{explorationLabel(preview)}</span>
+                <OriginIcon
+                  aria-label={originLabels[preview.origin]}
+                  className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+                />
+              </div>
+            );
+          },
+        )}
+      </div>
+      {notes.data && notes.data.comments.length > 0 && (
+        // 시안 OE-05 ‘의견’: 이 개념이 걸린 판단에 사람이 적은 사유입니다(D-186).
+        <div className="grid gap-1">
+          <span className="text-xs font-medium text-muted-foreground">
+            의견 {notes.data.comments.length}
+          </span>
+          {notes.data.comments.map(
+            (
+              item: OntologyGlossaryCard['comments'][number],
+              index: number,
+            ): JSX.Element => (
+              <div
+                key={`${item.timestamp ?? ''}-${index}`}
+                className="rounded-md bg-muted p-2 leading-6"
+              >
+                {item.reason}
+                {item.user_id ? (
+                  <span className="text-muted-foreground">
+                    {' '}
+                    —{' '}
+                    {scope?.userId === item.user_id
+                      ? scope.displayName && scope.displayName !== scope.userId
+                        ? scope.displayName
+                        : '나'
+                      : '검토자'}
+                  </span>
+                ) : null}
+              </div>
+            ),
+          )}
+        </div>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        className="self-start"
+        onClick={(): void => onOpen(concept)}
+      >
+        지도에서 보기
+      </Button>
+    </>
   );
 }
 
