@@ -7,8 +7,8 @@ TEMPLATE_MAX_EVIDENCE_READS = 16
 TEMPLATE_MAX_SOURCE_READS = 64
 # 검색으로 고른 문서를 담을 때 쓰는 쪽 수. 사람의 판단을 읽을 몇 번은 남겨 둔다.
 TEMPLATE_SOURCE_PAGES = 60
-# 모델에는 64개를 목표로 알리고, 조금 넘긴 산출물을 버리지 않도록 저장은 답변 API 한도까지 받는다.
-TEMPLATE_MAX_CITATIONS = 100
+# 근거를 많이 단 답변·산출물을 버리지 않도록 저장은 답변 API 한도까지 받는다(D-244). 산출물은 모델에 64개를 목표로 알린다.
+ANSWER_MAX_CITATIONS = 100
 SOURCE_PREFETCH_MODE = "all_source_passages_v1"
 JUDGMENT_PREFETCH_MODE = "all_current_judgments_v1"
 

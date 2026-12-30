@@ -35,6 +35,7 @@ import type { ConnectionService } from './ConnectionService';
 import type { AnalysisContext } from './ConnectionService';
 import { apiFailure, readScopedApiJson } from './readApi';
 import type { ApiFailure, ReadApiResult } from './readApi';
+import { sendWhenFree } from './serverFetch';
 import {
   readProcessJournal,
   writeProcessJournal,
@@ -316,8 +317,26 @@ export class AnalysisService {
     return this.#running.size + this.#starts.size;
   }
 
-  /** 같은 인증 범위에서만 요청하며 연결이 바뀐 뒤 도착한 응답은 버립니다. */
+  /** 접수처럼 저장하는 요청은 다른 등록이 저장소를 쓰는 동안 기다렸다가 다시 보냅니다. */
   async #api(
+    context: AnalysisContext,
+    path: string,
+    body?: Record<string, unknown>,
+  ): Promise<ReadApiResult> {
+    const send = (): Promise<ReadApiResult> =>
+      this.#request(context, path, body);
+    if (body === undefined) return send();
+    return sendWhenFree(
+      send,
+      (sent: ReadApiResult): boolean =>
+        !sent.ok &&
+        sent.error.code === 'storage_busy' &&
+        this.#connection.isAnalysisCurrent(context),
+    );
+  }
+
+  /** 같은 인증 범위에서만 요청하며 연결이 바뀐 뒤 도착한 응답은 버립니다. */
+  async #request(
     context: AnalysisContext,
     path: string,
     body?: Record<string, unknown>,

@@ -17,7 +17,7 @@ from core.modules.analysis_results.diagnostics import empty_report
 from core.runtime.application import create_application
 from core.modules.documents.metadata import parse_document
 from core.modules.analysis_jobs.store import JobStore
-from core.client.transport import AnalysisClientError, client_error_code, tool_call
+from core.client.transport import AnalysisClientError, api_call, client_error_code, tool_call
 
 
 class SyntheticAdapter:
@@ -64,6 +64,30 @@ class ClientIntegration(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(AnalysisClientError) as hidden:
                 await tool_call(client, 'analysis_job_input_prepare', {})
             self.assertEqual(hidden.exception.code, 'mcp_request_failed')
+
+    async def test_only_storage_busy_is_sent_again_with_the_same_request(self):
+        from core.mcp.results import _result
+        busy = {'ok': False, 'error': {'code': 'storage_busy', 'retryable': True}}
+        with patch('core.client.transport.BUSY_PAUSES', (0, 0)):
+            client = SimpleNamespace(call_tool=AsyncMock(side_effect=[
+                _result(busy), _result({'ok': True, 'data': {'saved': 1}})]))
+            self.assertEqual(await tool_call(client, 'write', {'request_id': 'a'}), {'data': {'saved': 1}})
+            self.assertEqual([call.args for call in client.call_tool.await_args_list], [('write', {'request_id': 'a'})] * 2)
+            client.call_tool = AsyncMock(return_value=_result(busy))
+            with self.assertRaises(AnalysisClientError):
+                await tool_call(client, 'write', {})
+            self.assertEqual(client.call_tool.await_count, 3)
+
+            def reply(status, value):
+                return SimpleNamespace(status_code=status, json=lambda: value)
+            http = SimpleNamespace(request=AsyncMock(side_effect=[
+                reply(503, {'error': {'code': 'storage_busy'}}), reply(200, {'data': {'saved': 1}})]))
+            self.assertEqual(await api_call(http, 'POST', '/x', {'request_id': 'a'}), {'saved': 1})
+            self.assertEqual([call.kwargs for call in http.request.await_args_list], [{'json': {'request_id': 'a'}}] * 2)
+            http.request = AsyncMock(return_value=reply(503, {'error': {'code': 'access_unavailable'}}))
+            with self.assertRaises(AnalysisClientError):
+                await api_call(http, 'POST', '/x', {})
+            http.request.assert_awaited_once()
 
     async def test_signup_http_mcp_registration_personal_flow_and_no_repeat(self):
         await self.registration_flow('full')

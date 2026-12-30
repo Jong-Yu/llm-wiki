@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from core.client.topic_wiki import Builder, wiki_payload
 from core.client.analysis import _private_directory
-from core.client.transport import AnalysisClientError, request_when_free
+from core.client.transport import AnalysisClientError, send_when_free
 from core.common.topic_sections import section_sources, split_documents
 
 # 처음 만들 때 한 번에 계획하는 글자 수. 이보다 많으면 나머지 문서는 앞선 위키에 차례로 더한다.
@@ -14,7 +14,8 @@ FIRST_CHARACTERS = 600_000
 
 
 async def _data(http, method, path, body=None):
-    response = await (http.put(path, json=body) if method == "PUT" else request_when_free(http, method, path))
+    # 저장은 AI가 위키를 다 쓴 뒤에 하므로 잠깐 바쁜 저장소 때문에 결과를 버리지 않는다.
+    response = await send_when_free(lambda: http.request(method, path, json=body))
     try:
         value = response.json()
         if response.status_code == 200 and type(value["data"]) is dict:

@@ -7,6 +7,8 @@ import {
   checkedReading,
   createSourceContentCheck,
 } from '@main/backend/SourceContentCheck';
+import { BUSY_PAUSES } from '@main/backend/serverFetch';
+import { writeSourceApi } from '@main/backend/writeSourceApi';
 import { SourceRegistrationService } from '@main/backend/SourceRegistrationService';
 import type { RegistrationSession } from '@main/backend/SourceRegistrationService';
 import { DocumentReadService } from '@main/backend/DocumentReadService';
@@ -606,3 +608,38 @@ assert.ok(
   !timedOut.ok && timedOut.error.message.includes('파일을 나눠 올려 주세요'),
 );
 console.log('PASS a file that takes too long to check asks for a split upload');
+
+/** 저장소가 바쁘다는 응답만 같은 요청으로 다시 보내고 다른 5xx는 미확인으로 남깁니다. */
+const pauses = BUSY_PAUSES.splice(0, BUSY_PAUSES.length, 0, 0);
+const realFetch = globalThis.fetch;
+const failed = (code: string): Response =>
+  Response.json(
+    { error: { code }, meta: { trace_id: 'a'.repeat(32) } },
+    { status: 503 },
+  );
+try {
+  for (const [replies, expected, sent] of [
+    [['storage_busy', 'ok'], 'ok', 2],
+    [['storage_busy', 'storage_busy', 'storage_busy'], 'outcome_unknown', 3],
+    [['access_unavailable', 'ok'], 'outcome_unknown', 1],
+  ] as const) {
+    const bodies: unknown[] = [];
+    globalThis.fetch = async (_input, options): Promise<Response> => {
+      const reply = replies[bodies.length];
+      bodies.push(options?.body);
+      return reply === 'ok' ? Response.json({ saved: true }) : failed(reply);
+    };
+    const outcome = await writeSourceApi(
+      'http://127.0.0.1/sources',
+      'token',
+      '{"request_id":"same"}',
+      new AbortController(),
+    );
+    assert.equal(outcome.ok ? 'ok' : outcome.error.code, expected);
+    assert.deepEqual(bodies, Array(sent).fill('{"request_id":"same"}'));
+  }
+} finally {
+  globalThis.fetch = realFetch;
+  BUSY_PAUSES.splice(0, BUSY_PAUSES.length, ...pauses);
+}
+console.log('PASS a busy store is asked again with the same request only');

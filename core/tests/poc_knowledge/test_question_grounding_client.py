@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 from core.client.ai.contracts import AIAdapterError
 from core.client.question import _QuestionExecution, QuestionClientError
 from core.client.question_ai import assemble_question, answer_payload, question_answer_schema
-from core.client.question_grounding import grounding_prompt, run_grounded_model, MAX_CONTEXT_BYTES, MAX_READS, STEP_SCHEMA
+from core.client.question_grounding import _GroundedRun, grounding_prompt, run_grounded_model, MAX_CONTEXT_BYTES, MAX_READS, STEP_SCHEMA
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.personal.question_grounding import INSTRUCTIONS
@@ -399,6 +399,57 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
                     await run_grounded_model(owner, adapter, self.handoff)
                 self.assertEqual(caught.exception.code, "ai_invalid_result")
                 self.assertEqual(len(adapter.calls), 1)
+
+    async def cite_many(self, name, written, *, announced=None, declared=None, extra="", **options):
+        response = evidence()
+        response["citations"] = [{**response["citations"][0], "evidence_id": f"s1:{n}:{n}"} for n in range(1, 131)]
+        response["evidence_ids"] = [item["evidence_id"] for item in response["citations"]]
+        response["items"] = [{**response["items"][0], "evidence_id": value} for value in response["evidence_ids"]]
+        handoff = deepcopy(self.handoff)
+        if announced is not None:
+            handoff["output"]["max_citations"] = announced
+        ids = response["evidence_ids"][:written]
+        content = "\n".join(f"- 항목 {n} [[{value}]]" for n, value in enumerate(ids, 1)) + extra
+        owner = FakeOwner(self.root / name, [response])
+        adapter = FakeAdapter([step("read", material_id="d1"),
+                               step("answer", content=content, evidence_ids=ids[:declared])])
+        answer = await run_grounded_model(owner, adapter, handoff, **options)
+        self.uses = answer[0].get("citation_uses")
+        return answer[0]["value"], self.root / name
+
+    async def test_answer_with_many_citations_is_kept_up_to_the_announced_limit(self):
+        value, folder = await self.cite_many("within", 77, announced=100, declared=64)
+        self.assertEqual(len(value["citations"]), 77)
+        self.assertIn("- 항목 77 [77]", value["content"])
+        self.assertEqual(list(folder.glob("evidence-citation-limit-*")), [])
+
+    async def test_citations_over_the_limit_are_dropped_but_the_answer_is_kept(self):
+        for name, announced, limit in (("old-server", None, 64), ("new-server", 100, 100)):
+            with self.subTest(name=name):
+                value, folder = await self.cite_many(name, 120, announced=announced, declared=64)
+                self.assertEqual(len(value["citations"]), limit)
+                self.assertIn(f"- 항목 {limit} [{limit}]\n- 항목 {limit + 1}\n", value["content"])
+                self.assertTrue(value["content"].endswith("- 항목 120"))
+                record = json.loads(next(folder.glob("evidence-citation-limit-*")).read_text())
+                self.assertEqual((record["limit"], len(record["dropped"])), (limit, 120 - limit))
+                # 구절을 대조한 답도 남긴 인용의 강조 위치를 그대로 쓴다.
+                value, _ = await self.cite_many(name + "-quotes", 120, announced=announced, check_quotes=True)
+                self.assertEqual([use["citation"] for use in self.uses], list(range(1, limit + 1)))
+
+    def test_checking_two_long_texts_in_one_step_keeps_both_records(self):
+        ids = [f"s1:{n}:{n}" for n in range(1, 121)]
+        owner = FakeOwner(self.root / "twice")
+        run = _GroundedRun(owner, None, self.handoff, select_tools=False, check_quotes=False, report_support=False, cache_layout=False)
+        run.registry = dict.fromkeys(ids, {})
+        value = step("answer", content=" ".join(f"[[{value}]]" for value in ids), evidence_ids=ids)
+        for _ in range(2):
+            self.assertEqual(run.cited_step(3, value, 100)["evidence_ids"], ids[:100])
+        self.assertEqual(len(list((self.root / "twice").glob("evidence-citation-limit-03-*"))), 2)
+
+    async def test_unserved_citation_still_rejects_a_long_answer(self):
+        with self.assertRaises(AIAdapterError) as caught:
+            await self.cite_many("unserved", 120, announced=100, extra=" [[s1:999:999]]")
+        self.assertEqual(caught.exception.code, "ai_invalid_result")
 
     async def test_same_short_id_cannot_change_to_another_full_citation(self):
         changed = evidence(quote="Different retained text.")

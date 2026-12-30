@@ -7,7 +7,8 @@ from jsonschema import Draft202012Validator
 from core.common.json_codec import canonical_json_hash
 from core.client.ai.contracts import AIAdapterError
 from core.client.question_citations import (
-    MAX_CITATIONS, MAX_CONTENT_CHARACTERS, MAX_IDENTIFIER_CHARACTERS, render_evidence_citations, written_evidence_ids)
+    MAX_CITATIONS, MAX_CONTENT_CHARACTERS, MAX_DECLARED_CITATIONS, MAX_IDENTIFIER_CHARACTERS,
+    citation_limit, keep_first_citations, render_evidence_citations, written_evidence_ids)
 from core.client.question_evidence import append_evidence, evidence_query
 from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
@@ -40,7 +41,7 @@ STEP_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "character_count": {"type": ["integer", "null"], "minimum": 1, "maximum": 4000},
     "content": {"type": ["string", "null"], "maxLength": MAX_CONTENT_CHARACTERS},
     "evidence_ids": {"type": "array", "items": {"type": "string", "maxLength": MAX_IDENTIFIER_CHARACTERS},
-                     "maxItems": MAX_CITATIONS}},
+                     "maxItems": MAX_DECLARED_CITATIONS}},
     "required": ["action", "query", "material_id", "start_line", "line_count", "offset", "limit", "start_character", "character_count", "content", "evidence_ids"]}
 
 
@@ -420,6 +421,7 @@ class _GroundedRun:
     def __init__(self, owner, adapter, handoff, *, select_tools, check_quotes, report_support, cache_layout):
         self.owner, self.adapter, self.handoff = owner, adapter, handoff
         self.select_tools, self.check_quotes = select_tools, check_quotes
+        self.trimmed = 0
         self.report_support, self.cache_layout = report_support, cache_layout
         materials = handoff["basis"]
         self.materials = materials
@@ -605,11 +607,9 @@ class _GroundedRun:
             self.owner.record(f"evidence-quote-check-{index:02d}.json", quote_report)
             step = {**step, "content": checked}
         limit = MAX_CITATIONS
-        if self.handoff.get("template_ref") and clarification is None:
-            # 긴 산출물은 따로 적은 근거 목록이 본문과 자주 어긋난다. 본문 표식을 정본으로 쓰고 제공 여부는 그대로 검사한다.
-            from .question_template_writer import citation_limit
+        if clarification is None:
             limit = citation_limit(self.handoff)
-            step = {**step, "evidence_ids": written_evidence_ids(step["content"])}
+            step = self.cited_step(index, step, limit)
         rendered = render_evidence_citations(step["content"], step["evidence_ids"], self.registry, limit=limit)
         output = {"content": rendered["content"], "citations": rendered["citations"]}
         answer = {"value": output, "execution": self.metadata(index, execution, quote_report),
@@ -619,9 +619,26 @@ class _GroundedRun:
                                                      clarification.get("option_details"))
         elif quote_report is not None:
             # 서버가 같은 기준으로 다시 대조해 인용 번호마다 저장한다(D-178).
-            answer["citation_uses"] = quote_check.citation_uses(step["content"], quote_report, rendered)
+            kept = [item for item in quote_report["occurrences"] if item["evidence_id"] in rendered["evidence_ids"]]
+            answer["citation_uses"] = quote_check.citation_uses(
+                step["content"], {**quote_report, "occurrences": kept}, rendered)
         self.owner.emit("answer_preview", content=rendered["content"], saved=False, origin="client_reported")
         return answer
+
+    def cited_step(self, index, step, limit):
+        """인용이 많은 답은 본문 표식으로 근거 목록을 만들고, 한도를 넘긴 인용만 빼고 답을 살린다(D-244)."""
+        written = written_evidence_ids(step["content"])
+        templated = self.handoff.get("template_ref") is not None
+        if not templated and len(written) <= MAX_CITATIONS:
+            return step
+        # 긴 글은 따로 적은 근거 목록이 본문과 자주 어긋난다. 본문 표식을 정본으로 쓰고 제공 여부는 그대로 검사한다.
+        if templated or len(written) <= limit or any(identifier not in self.registry for identifier in written):
+            return {**step, "evidence_ids": written}
+        # 한 단계에서 글을 두 번 확인해도 기록 이름이 겹쳐 답이 멈추지 않게 순번을 붙인다.
+        self.trimmed += 1
+        self.owner.record(f"evidence-citation-limit-{index:02d}-{self.trimmed}.json",
+                          {"limit": limit, "dropped": written[limit:]})
+        return {**step, "content": keep_first_citations(step["content"], limit), "evidence_ids": written[:limit]}
 
     def metadata(self, index, execution, quote_report):
         value = {**execution, "question_invocations": self.invocations, "question_evidence_reads": len(self.reads),

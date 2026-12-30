@@ -50,11 +50,18 @@ def storage_busy(response):
         return False
 
 
-async def send_when_free(send, check_cancel=None):
+def tool_storage_busy(result):
+    """storage_busy와 같은 뜻의 MCP 도구 응답인지 본다."""
+    value = result.structured_content
+    error = value.get("error") if type(value) is dict and value.get("ok") is False else None
+    return type(error) is dict and error.get("code") == "storage_busy"
+
+
+async def send_when_free(send, check_cancel=None, *, busy=storage_busy):
     """저장소가 바쁘면 같은 요청을 간격을 늘려 다시 보내고 마지막 응답을 반환한다. 다른 오류는 다시 보내지 않는다."""
     for pause in BUSY_PAUSES:
         response = await send()
-        if not storage_busy(response):
+        if not busy(response):
             return response
         if check_cancel:
             check_cancel()
@@ -74,7 +81,7 @@ async def request_when_free(http, method, path, body=None, *, check_cancel=None)
 
 async def api_call(http, method, path, body=None):
     """API 성공 응답의 data 객체를 반환한다. 저장 접수의 202도 성공으로 받는다."""
-    response = await http.request(method, path, json=body)
+    response = await send_when_free(lambda: http.request(method, path, json=body))
     if response.status_code not in {200, 201, 202}:
         raise AnalysisClientError("api_request_failed")
     try:
@@ -89,7 +96,7 @@ async def api_call(http, method, path, body=None):
 # HTTP/MCP 전송 성공만으로 업무 성공을 판단하지 않고 ok=True까지 확인한다.
 async def tool_call(client, name, arguments):
     """MCP 전송 성공과 업무 성공을 모두 확인하고 전송용 필드를 제외한다."""
-    result = await client.call_tool(name, arguments)
+    result = await send_when_free(lambda: client.call_tool(name, arguments), busy=tool_storage_busy)
     value = result.structured_content
     if result.is_error or type(value) is not dict or value.get("ok") is not True:
         # 입력 한도는 같은 자료의 재시도로 해결되지 않는다. 알려진 코드만 보존하고

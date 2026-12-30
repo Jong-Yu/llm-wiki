@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises';
 import type { Session } from 'electron';
 
 let serverSession: Pick<Session, 'fetch'> | undefined;
@@ -48,4 +49,22 @@ export function requestServer(
     },
     ...(body === undefined ? {} : { body }),
   });
+}
+
+/** 다른 저장이 끝나기를 기다리는 간격(ms). 서버의 저장 잠금 대기(5초)에 더해 기다립니다. */
+export const BUSY_PAUSES = [1_000, 2_000, 4_000, 8_000];
+
+/** 저장소가 바쁘다는 응답이면 같은 요청을 간격을 늘려 다시 보냅니다. 다른 실패는 다시 보내지 않습니다. */
+export async function sendWhenFree<T>(
+  send: () => Promise<T>,
+  busy: (sent: T) => boolean,
+  signal?: AbortSignal,
+): Promise<T> {
+  let sent = await send();
+  for (const pause of BUSY_PAUSES) {
+    if (!busy(sent)) break;
+    await setTimeout(pause, undefined, { signal });
+    sent = await send();
+  }
+  return sent;
 }
