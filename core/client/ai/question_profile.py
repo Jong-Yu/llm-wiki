@@ -37,12 +37,16 @@ QUESTION_SETTINGS = (*SETTINGS, "include_permissions_instructions", "skills.incl
 # Claude 질문 답변의 추론 강도(D-179). 이미 고정된 근거를 정리하는 일이라 low에서 품질은 같고
 # 토큰·시간이 약 1/3 줄었다. CLI가 --effort를 모르면 요청하지 않고 기록에 남긴다.
 CLAUDE_EFFORT = "low"
+# Codex 답변을 이어 쓰는 대화는 개인 Codex 설정(config.toml)의 생각 깊이를 물려받는다. 사람마다 속도가 달라지지 않게
+# 고르지 않은 질문도 깊이를 정해 보낸다. 답은 보통으로 써도 같고, 점검은 깊이를 낮추면 빠진 조건을 덜 찾는다(D-246).
+CODEX_ANSWER_EFFORT = "medium"
+CODEX_CHECK_EFFORT = "high"
 # 앱의 ‘생각 깊이’(시안 CH-09, D-186). 사용자가 고른 값만 받고 그 밖에는 제공자별 기본값을 쓴다.
 _EFFORTS = {"low", "medium", "high"}
 
 
 def question_effort(default=None):
-    """앱이 WIKI_AI_EFFORT로 넘긴 생각 깊이. 없거나 모르는 값이면 default(Codex는 도구 기본값을 두려고 None)."""
+    """앱이 WIKI_AI_EFFORT로 넘긴 생각 깊이. 없거나 모르는 값이면 default."""
     import os
     value = os.environ.get("WIKI_AI_EFFORT", "")
     return value if value in _EFFORTS else default

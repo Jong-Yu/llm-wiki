@@ -18,7 +18,7 @@ from core.runtime.client_platform import is_windows, write_new
 from core.runtime.client_process import start_owned_process
 from .codex_diagnostics import failure_code
 from .contracts import AIAdapterError, MAX_EVENTS, MAX_RESULT_BYTES, MAX_TRACE_BYTES
-from .question_profile import FILENAME, INSTRUCTIONS, QUESTION_SETTINGS, question_effort
+from .question_profile import FILENAME, INSTRUCTIONS, QUESTION_SETTINGS
 
 _STATUS_NOTICES = {"account/updated", "account/rateLimits/updated", "deprecationNotice", "configWarning",
                    "remoteControl/status/changed"}
@@ -346,17 +346,15 @@ class _Session:
                 or sandbox.get("networkAccess") is not False):
             raise AIAdapterError("ai_cli_incompatible")
 
-    async def turn(self, directory, *, prompt, schema, callback):
+    async def turn(self, directory, *, prompt, schema, callback, effort):
         wire = self.wire
         if self.finished:
             # 출력 한도는 차례마다 새로 센다.
             wire.remaining, wire.count = MAX_TRACE_BYTES, 0
             wire.pending = []
         params = {"threadId": self.thread_id, "input": [{"type": "text", "text": prompt}], "outputSchema": schema}
-        # 생각 깊이를 고르지 않았으면 Codex 기본값을 유지한다(D-186).
-        effort = question_effort()
-        if effort is not None:
-            params["effort"] = effort
+        # 정해 보내지 않으면 개인 Codex 설정의 깊이가 쓰인다(D-246).
+        params["effort"] = effort
         self.turn_requested = True
         self.requests += 1
         turn = await wire.request(self.requests, "turn/start", params)
@@ -394,7 +392,7 @@ class _Session:
             raise cancelled
 
 
-async def execute(executable, *, directory, environment, prompt, schema, model, timeout, on_event, session=None, keep=False):
+async def execute(executable, *, directory, environment, prompt, schema, model, timeout, on_event, effort, session=None, keep=False):
     """(기록, 관측값, 이어 쓸 대화)를 돌려준다. session을 받으면 그 대화에 이어 보내고, keep이 아니거나 실패하면 닫는다."""
     async def run():
         nonlocal session
@@ -410,7 +408,7 @@ async def execute(executable, *, directory, environment, prompt, schema, model, 
             session = _Session(settings, directory)
             await session.start(executable, environment, require_disabled=True)
             await session.open_thread(model)
-        return await session.turn(directory, prompt=prompt, schema=schema, callback=on_event)
+        return await session.turn(directory, prompt=prompt, schema=schema, callback=on_event, effort=effort)
     done = False
     try:
         output, streamed = await asyncio.wait_for(run(), timeout)

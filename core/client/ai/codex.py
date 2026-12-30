@@ -566,10 +566,10 @@ class CodexAdapter:
 
     async def run(self, *, prompt, schema, directory, output_schema=None, on_event=None, session_id=None,
                   web_search=False, question_profile=False, template_profile=False, stream_answer=False, images=None,
-                  extraction_profile=False, continuation=None):
+                  extraction_profile=False, continuation=None, effort=None):
         """전체 prompt/schema로 한 번 실행해 {'value': 결과 dict, 'execution': 관측 기록}을 반환한다.
 
-        앞 단계의 대화가 열려 있으면 prompt 대신 새로 알릴 내용인 continuation만 그 대화에 보낸다.
+        effort는 app-server로 답하는 질문의 생각 깊이다. 앞 단계의 대화가 열려 있으면 prompt 대신 새로 알릴 내용인 continuation만 그 대화에 보낸다.
         """
         thread, self._thread = self._thread, None
         if thread is not None and (continuation is None or not question_profile):
@@ -580,7 +580,7 @@ class CodexAdapter:
                 output_schema=output_schema, on_event=on_event, session_id=session_id, web_search=web_search,
                 question_profile=question_profile, template_profile=template_profile,
                 stream_answer=stream_answer or thread is not None, images=images,
-                extraction_profile=extraction_profile, thread=thread)
+                extraction_profile=extraction_profile, thread=thread, effort=effort)
         except BaseException:
             if thread is not None:
                 await thread.close()
@@ -592,7 +592,7 @@ class CodexAdapter:
             await thread.close()
 
     async def _run(self, *, prompt, schema, directory, output_schema, on_event, session_id, web_search, question_profile,
-                   template_profile, stream_answer, images, extraction_profile, thread):
+                   template_profile, stream_answer, images, extraction_profile, thread, effort):
         self._check_options(prompt, schema, output_schema, session_id, web_search=web_search,
             question_profile=question_profile, template_profile=template_profile, stream_answer=stream_answer,
             images=images, extraction_profile=extraction_profile)
@@ -633,7 +633,10 @@ class CodexAdapter:
             metadata["template_profile"] = {"version": TEMPLATE_VERSION, "settings": dict(TEMPLATE_SETTINGS),
                                              "provider_effective_settings": "not_reported"}
         if stream_answer:
+            from .question_profile import CODEX_ANSWER_EFFORT, question_effort
+            effort = effort or question_effort(CODEX_ANSWER_EFFORT)
             metadata["answer_stream"] = {"transport": "app-server", "config_verified": False}
+            metadata["requested_effort"] = effort
         callback = on_event if on_event is not None else self.on_event
         started = time.monotonic()
         output = stderr = None
@@ -647,7 +650,7 @@ class CodexAdapter:
                 from .codex_app_server import execute
                 output, streamed, self._thread = await execute(executable, directory=directory, environment=environment,
                     prompt=prompt, schema=effective_schema, model=self.model, timeout=self.timeout_seconds,
-                    on_event=callback, session=thread, keep=self.keep_thread)
+                    on_event=callback, effort=effort, session=thread, keep=self.keep_thread)
                 code, stderr = 0, b""
                 metadata.update(answer_stream=streamed, returncode=code,
                     normalized_events_sha256=sha256(output).hexdigest(),

@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 
 from core.client.ai.contracts import AIAdapterError
+from core.client.ai.question_profile import CODEX_CHECK_EFFORT
 from core.client import question_quote_check as quote_check
 
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["gaps", "edits", "content"], "properties": {
@@ -72,7 +73,7 @@ async def review(owner, adapter, step, prompt, count, *, check_quotes, max_bytes
         return None, {"result": "skipped_input_limit"}
     try:
         result = await owner.guarded_model(adapter, prompt, SCHEMA, directory=owner.directory / "answer-check", allow_preview=False,
-                                           continuation=continuation)
+                                           continuation=continuation, effort=CODEX_CHECK_EFFORT)
     except AIAdapterError as error:
         # 점검만 실패했으면 이미 쓴 답을 살린다. 취소와 사용권 상실은 그대로 멈춘다.
         owner.check_cancel()
