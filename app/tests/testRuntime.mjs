@@ -235,7 +235,10 @@ export async function runOntologyCheck({ appRoot, kind, failureMessage }) {
       root: join(appRoot, 'src/renderer'),
       base: './',
       logLevel: 'error',
-      build: { outDir: join(temporary, 'renderer') },
+      build: {
+        ...productConfig.config.renderer.build,
+        outDir: join(temporary, 'renderer'),
+      },
     });
     await buildCheck({
       appRoot,

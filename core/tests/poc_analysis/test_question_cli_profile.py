@@ -12,7 +12,7 @@ from uuid import uuid4
 from core.client.ai.codex import CodexAdapter, _preview_event
 from core.client.ai.claude import ClaudeAdapter
 from core.client.ai.contracts import AIAdapterError
-from core.client.ai.question_profile import FEATURE, FILENAME, INSTRUCTIONS, SETTINGS, VERSION
+from core.client.ai.question_profile import FEATURE, FILENAME, INSTRUCTIONS, QUESTION_SETTINGS, VERSION
 from core.common.json_codec import canonical_json_bytes
 
 
@@ -201,7 +201,7 @@ class QuestionCliProfileTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(arguments[-3:], ["--model", "chosen-model", "-"])
             self.assertIn("model_instructions_file=" + json.dumps(str(directory / FILENAME)), arguments)
             self.assertEqual(arguments[arguments.index(FEATURE) - 1], "--enable")
-            self.assertTrue(all(setting + "=false" in arguments for setting in SETTINGS))
+            self.assertTrue(all(setting + "=false" in arguments for setting in QUESTION_SETTINGS))
             for preserved in ("read-only", "--ephemeral", "--ignore-user-config", "--json", "--output-schema",
                               "--output-last-message", "shell_tool", "multi_agent", 'web_search="disabled"'):
                 self.assertIn(preserved, arguments)
@@ -218,7 +218,7 @@ class QuestionCliProfileTests(unittest.IsolatedAsyncioTestCase):
             profile = result["execution"]["question_profile"]
             self.assertEqual(profile, {"version": VERSION, "instructions_file": FILENAME,
                 "instructions_sha256": sha256(instructions).hexdigest(),
-                "settings": {"model_instructions_file": str(directory / FILENAME), **dict.fromkeys(SETTINGS, False)},
+                "settings": {"model_instructions_file": str(directory / FILENAME), **dict.fromkeys(QUESTION_SETTINGS, False)},
                 "enabled_features": [FEATURE], "feature_support_checked": True})
             self.assertEqual(json.loads((directory / "execution.json").read_bytes())["question_profile"], profile)
             self.assertFalse(adapter.persist_session)

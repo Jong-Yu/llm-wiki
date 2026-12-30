@@ -182,6 +182,16 @@ ANSWERS = {
 }
 
 
+def continued(asked, prompt):
+    head, data = asked.rsplit("\n", 1)
+    try:
+        added = json.loads(prompt.rsplit("\n", 1)[-1])["evidence_reads"]
+    except (ValueError, TypeError, KeyError):
+        return asked
+    data = json.loads(data)
+    return head + "\n" + json.dumps({**data, "evidence_reads": [*data.get("evidence_reads", []), *added]}, ensure_ascii=False)
+
+
 def app_server(arguments):
     """실제 stdio 계약을 흉내 내며 기존 가짜 모델의 결과를 공개 delta로 보냅니다."""
     effective = {}
@@ -196,8 +206,8 @@ def app_server(arguments):
             target[segments[-1]] = parsed
         elif argument in {"--disable", "--enable"} and index + 1 < len(arguments):
             effective.setdefault("features", {})[arguments[index + 1]] = argument == "--enable"
-    thread_id, turn_id = str(uuid.uuid4()), str(uuid.uuid4())
-    ephemeral = False
+    thread_id = str(uuid.uuid4())
+    ephemeral, asked = False, None
     for line in sys.stdin:
         request = json.loads(line)
         method, params = request.get("method"), request.get("params", {})
@@ -221,6 +231,9 @@ def app_server(arguments):
                 "sandboxPolicy": {"type": "readOnly", "networkAccess": False}}})
         elif method == "turn/start":
             prompt = "\n".join(item["text"] for item in params["input"] if item["type"] == "text")
+            turn_id = str(uuid.uuid4())
+            # 같은 대화의 다음 차례에는 새로 읽은 근거나 점검 지시만 온다. 앞에서 받은 질문과 근거에 이어 붙인다.
+            asked = prompt = prompt if asked is None else continued(asked, prompt)
             scenario = scenario_of(question_of(prompt))
             if scenario == "로그인실패":
                 log({"scenario": scenario, "resumed": False, "searching": False,
@@ -362,7 +375,8 @@ def main():
     if "gaps" in schema.get("properties", {}):
         value = {"gaps": [], "content": None}
     elif scanning:
-        value = {"evidence_ids": [item["evidence_id"] for item in json.loads(prompt.rsplit("\n", 1)[-1])["passages"]][:40]}
+        value = {"evidence_ids": [identifier for item in json.loads(prompt.rsplit("\n", 1)[-1])["documents"]
+                                  for identifier in item["passages"]][:40]}
     elif searching:
         value = {"terms": ["센서", "경고", "온도"]}
     elif scenario == "빈답변":
