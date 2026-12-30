@@ -633,10 +633,7 @@ class CodexAdapter:
             metadata["template_profile"] = {"version": TEMPLATE_VERSION, "settings": dict(TEMPLATE_SETTINGS),
                                              "provider_effective_settings": "not_reported"}
         if stream_answer:
-            from .question_profile import CODEX_ANSWER_EFFORT, question_effort
-            effort = effort or question_effort(CODEX_ANSWER_EFFORT)
             metadata["answer_stream"] = {"transport": "app-server", "config_verified": False}
-            metadata["requested_effort"] = effort
         callback = on_event if on_event is not None else self.on_event
         started = time.monotonic()
         output = stderr = None

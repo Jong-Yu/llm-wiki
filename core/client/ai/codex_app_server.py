@@ -18,7 +18,7 @@ from core.runtime.client_platform import is_windows, write_new
 from core.runtime.client_process import start_owned_process
 from .codex_diagnostics import failure_code
 from .contracts import AIAdapterError, MAX_EVENTS, MAX_RESULT_BYTES, MAX_TRACE_BYTES
-from .question_profile import FILENAME, INSTRUCTIONS, QUESTION_SETTINGS
+from .question_profile import FILENAME, INSTRUCTIONS, QUESTION_SETTINGS, CODEX_ANSWER_EFFORT, question_effort
 
 _STATUS_NOTICES = {"account/updated", "account/rateLimits/updated", "deprecationNotice", "configWarning",
                    "remoteControl/status/changed"}
@@ -346,7 +346,7 @@ class _Session:
                 or sandbox.get("networkAccess") is not False):
             raise AIAdapterError("ai_cli_incompatible")
 
-    async def turn(self, directory, *, prompt, schema, callback, effort):
+    async def turn(self, directory, *, prompt, schema, callback, effort=None):
         wire = self.wire
         if self.finished:
             # 출력 한도는 차례마다 새로 센다.
@@ -354,7 +354,7 @@ class _Session:
             wire.pending = []
         params = {"threadId": self.thread_id, "input": [{"type": "text", "text": prompt}], "outputSchema": schema}
         # 정해 보내지 않으면 개인 Codex 설정의 깊이가 쓰인다(D-246).
-        params["effort"] = effort
+        params["effort"] = effort = effort or question_effort(CODEX_ANSWER_EFFORT)
         self.turn_requested = True
         self.requests += 1
         turn = await wire.request(self.requests, "turn/start", params)
@@ -373,7 +373,7 @@ class _Session:
             state.events[-1]["model"] = self.thread["model"]
         return b"".join(canonical_json_bytes(event) for event in state.events), {
             "transport": "app-server", "config_verified": True, "mcp_disabled_count": len(self.servers),
-            "thread_turn": len(self.finished), "retry_notices": state.retries,
+            "thread_turn": len(self.finished), "requested_effort": effort, "retry_notices": state.retries,
             "raw_stdout_sha256": wire.digest.hexdigest(), "raw_stderr_sha256": wire.stderr_digest.hexdigest()}
 
     async def close(self):
@@ -392,7 +392,7 @@ class _Session:
             raise cancelled
 
 
-async def execute(executable, *, directory, environment, prompt, schema, model, timeout, on_event, effort, session=None, keep=False):
+async def execute(executable, *, directory, environment, prompt, schema, model, timeout, on_event, effort=None, session=None, keep=False):
     """(기록, 관측값, 이어 쓸 대화)를 돌려준다. session을 받으면 그 대화에 이어 보내고, keep이 아니거나 실패하면 닫는다."""
     async def run():
         nonlocal session

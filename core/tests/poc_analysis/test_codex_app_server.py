@@ -13,6 +13,7 @@ from uuid import uuid4
 from core.client.ai.codex import CodexAdapter
 from core.client.ai.codex_app_server import _Turn, _Wire, _Session, _arguments, _settings, _verify_config, execute
 from core.client.ai.contracts import AIAdapterError
+from core.client.ai.question_profile import codex_check_effort
 from core.common.json_codec import canonical_json_bytes
 
 
@@ -296,16 +297,18 @@ class AppServerAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([text for _, text in sent], ["all evidence", "only new"])
         self.assertEqual(len({identity for identity, _ in sent}), 2)
 
-    async def test_streaming_turn_only_requests_selected_question_effort(self):
+    async def test_streaming_turn_never_inherits_the_personal_codex_effort(self):
         for effort in ("low", "medium", "high", "invalid", None):
             environment = {} if effort is None else {"WIKI_AI_EFFORT": effort}
             with self.subTest(effort=effort), TemporaryDirectory() as root, patch.dict("os.environ", environment, clear=True):
                 _, processes, _ = await self.protocol_fixture(Path(root).resolve())
                 params = processes[1].turn_params
-                if effort in ("invalid", None):
-                    self.assertNotIn("effort", params)
-                else:
-                    self.assertEqual(params.get("effort"), effort)
+                self.assertEqual(params["effort"], "medium" if effort in ("invalid", None) else effort)
+
+    def test_only_the_fast_choice_makes_the_answer_check_shallow(self):
+        for chosen, expected in ((None, "high"), ("low", "low"), ("medium", "high"), ("high", "high")):
+            with self.subTest(chosen), patch.dict("os.environ", {"WIKI_AI_EFFORT": chosen} if chosen else {}, clear=True):
+                self.assertEqual(codex_check_effort(), expected)
 
     async def test_new_effective_mcp_entry_fails_before_model(self):
         with TemporaryDirectory() as root:

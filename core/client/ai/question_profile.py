@@ -51,6 +51,11 @@ def question_effort(default=None):
     value = os.environ.get("WIKI_AI_EFFORT", "")
     return value if value in _EFFORTS else default
 
+
+def codex_check_effort():
+    """점검의 생각 깊이. 앱에서 ‘빠르게’를 고른 질문만 점검도 얕게 한다."""
+    return "low" if question_effort() == "low" else CODEX_CHECK_EFFORT
+
 # Large registered-template responses share output capacity with reasoning.
 # This explicit request is observable; it does not assert a provider default
 # change, a larger token allowance, or that the provider honored the request.
