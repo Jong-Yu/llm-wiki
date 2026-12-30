@@ -211,8 +211,11 @@ def validate_part(value, fields, registry, *, allow_clarify=True, interactive=Fa
                                          else by_id[item["id"]]["text"])} for item in fields]
 
 
+RETRIED_STOPS = {"ai_unexpected_tool_activity", "ai_incomplete_turn"}
+
+
 async def template_model(owner, adapter, prompt, schema, *, directory, attempts, **options):
-    """허용하지 않은 도구 때문에 멈춘 작성만 같은 입력의 새 실행으로 다시 한다. 산출물 하나에 한 번뿐이다.
+    """허용하지 않은 도구를 부르거나 답을 내기 전에 끊긴 작성만 같은 입력의 새 실행으로 다시 한다. 산출물 하나에 한 번뿐이다.
 
     막는 검사는 그대로다. 멈춘 실행의 결과는 쓰지 않고 기록만 남기며, 두 번째에도 멈추면 같은 오류로 끝낸다.
     attempts는 산출물 하나의 다시 쓰기 기록이다.
@@ -220,7 +223,7 @@ async def template_model(owner, adapter, prompt, schema, *, directory, attempts,
     try:
         return await owner.guarded_model(adapter, prompt, schema, directory=directory, **options)
     except AIAdapterError as error:
-        if error.code != "ai_unexpected_tool_activity" or attempts:
+        if error.code not in RETRIED_STOPS or attempts:
             raise
         attempts.append({"reason": error.code, "rejected_event": error.event, "stopped_directory": directory.name})
         owner.check_cancel()

@@ -121,6 +121,10 @@ class TemplateParts(unittest.TestCase):
                              ["evidence-step-00", "evidence-step-01", "evidence-step-01-retry", "evidence-step-02"])
             self.assertEqual(adapter.calls[1]["prompt"], adapter.calls[2]["prompt"])
             self.assertEqual(result["execution"]["question_template_retry"]["rejected_event"], "item:tool_call")
+        with TemporaryDirectory() as directory:
+            adapter = FakeAdapter([values[0], AIAdapterError("ai_incomplete_turn"), *values[1:]])
+            result, _ = asyncio.run(run_template_parts(FakeOwner(directory), adapter, h, reads, r, [], d, max_bytes=192*1024))
+            self.assertEqual(result["execution"]["question_template_retry"]["reason"], "ai_incomplete_turn")
 
     def test_second_unexpected_tool_and_other_errors_still_stop(self):
         for codes, calls in ((["ai_unexpected_tool_activity"] * 2, 3), (["ai_execution_failed"], 2)):
