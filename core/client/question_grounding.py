@@ -601,7 +601,7 @@ class _GroundedRun:
     async def reviewed(self, index, step, execution, draft, prompt):
         """빠진 조건이나 지나친 단정이 있으면 고친 답을 쓴다. 고친 답의 인용이 맞지 않으면 초안을 쓴다."""
         revised, report = await question_review.review(
-            self.owner, self.adapter, step, prompt, self.registry, self.count, check_quotes=self.check_quotes, max_bytes=self.max_context)
+            self.owner, self.adapter, step, prompt, self.count, check_quotes=self.check_quotes, max_bytes=self.max_context)
         if revised is not None:
             try:
                 answer = self.answer(index, revised[0], revised[1], name="revised")

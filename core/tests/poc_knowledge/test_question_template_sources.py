@@ -134,7 +134,7 @@ class TemplateQuestionSourcesTests(QuestionHTTP):
                                        step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier]), {"gaps": [], "content": None}])
                 asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
                 adapter.calls.pop(0)  # 고정한 문서를 훑는 호출
-                self.assertEqual([q["action"] for q in owner.queries], ["initial", "pinned_scan", "answer_checks"])
+                self.assertEqual([q["action"] for q in owner.queries], ["initial", "pinned_scan"])
                 self.assertNotIn("source_prefetch_result", adapter.calls[0]["prompt"])
                 self.assertNotIn("The source prefetch completed", adapter.calls[0]["prompt"])
                 self.assertNotIn("template_output_budget", adapter.calls[0]["prompt"])

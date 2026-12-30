@@ -77,7 +77,7 @@ class InputRead(PersonalProfile):
 class EvidenceQuery(Model):
     """고정한 근거 안의 제한된 조회만 허용한다. 파일 경로나 도구 이름은 받지 않는다."""
     action: Literal["search", "read", "claims", "history", "judgments", "dialogue", "initial",
-                    "topics", "topic_pages", "pinned_scan", "answer_checks"]
+                    "topics", "topic_pages", "pinned_scan"]
     query: str = Field("", max_length=200)
     material_id: str | None = Field(None, pattern=r"^[dow][1-9][0-9]{0,2}$")
     start_line: int = Field(1, ge=1)
@@ -87,15 +87,13 @@ class EvidenceQuery(Model):
     start_character: int = Field(0, ge=0)
     character_count: int = Field(4000, ge=1, le=4000)
     topics: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")]] | None = Field(None, min_length=1, max_length=8)
-    cited: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(None, min_length=1, max_length=64)
 
     @model_serializer(mode="wrap")
-    def _omit_unused(self, handler):
+    def _omit_unused_topics(self, handler):
         # 요청 지문은 클라이언트가 보낸 본문과 같아야 한다. 모르는 칸을 더하면 이전 앱의 조회가 거절된다.
         value = handler(self)
-        for key in ("topics", "cited"):
-            if value.get(key) is None:
-                value.pop(key, None)
+        if value.get("topics") is None:
+            value.pop("topics", None)
         return value
 
 
