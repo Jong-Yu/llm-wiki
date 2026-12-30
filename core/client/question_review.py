@@ -10,16 +10,16 @@ SCHEMA = {"type": "object", "additionalProperties": False, "required": ["gaps", 
     "content": {"type": ["string", "null"], "maxLength": 65536}}}
 GUIDE = (
     "Below are a question about project documents, the evidence an AI was given, and the answer it drafted. Check the draft against the evidence.\n"
-    "A gap is one of these, and only for something the question asked: (1) the draft states a rule, step or value but leaves out a condition, "
-    "exception, threshold, scope, date, order, owner or deadline that the evidence attaches to it, so that someone acting on the draft would "
-    "act wrongly or miss a required step; (2) the draft misses a part of the question that the evidence answers; (3) the draft states as settled "
-    "something the evidence does not settle: a proposal, a conflict between documents, or two names treated as the same or as different thing "
-    "when no document says so; also (4) the draft opens with one definite answer although some evidence points to another answer for the same thing, "
-    "or although the draft itself says further down that this point is inferred or still open. Then the opening must say that it is not settled "
-    "and name each candidate with what the documents say for it. Extra background, related facts and better wording are not gaps.\n"
-    "If there is no gap, return gaps=[] and content=null: the draft is kept as it is. This is the usual result for a simple question.\n"
-    "Otherwise list each gap in gaps and return the whole corrected answer in content. Change only what a gap needs, in as few words as possible, "
-    "preferably inside the sentence it belongs to, and keep everything else of the draft unchanged. Use only what the evidence says. "
+    "Go through the parts of the question one by one, and through every rule, step and value the draft states. A gap is one of these: "
+    "(1) a condition, exception, target, scope, time, order, owner, deadline or required check that the evidence attaches to a rule or step "
+    "in the draft is missing, or the draft states it too broadly; (2) a part of the question that the evidence answers is missing; "
+    "(3) the draft states as settled something the evidence does not settle: a proposal, a conflict between documents, or two names treated "
+    "as the same or as different thing when no document says so; also (4) the draft opens with one definite answer although some evidence "
+    "points to another answer for the same thing, or although the draft itself says further down that this point is inferred or still open. "
+    "Then the opening must say that it is not settled and name each candidate with what the documents say for it. "
+    "Do not add content unrelated to the question.\n"
+    "If there is no gap, return gaps=[] and content=null: the draft is kept as it is.\n"
+    "Otherwise list each gap in gaps and return the whole corrected answer in content, with every gap filled. Use only what the evidence says. "
     "Keep the draft's citation markers and cite each added statement the same way with the evidence_id of its source lines.\n")
 CHECKLIST_GUIDE = (
     "answer_checks was built from relations extracted from the same documents. conditions are the limits attached to the lines the draft cites; "
