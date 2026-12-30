@@ -131,7 +131,7 @@ class TemplateQuestionSourcesTests(QuestionHTTP):
                 owner = self.owner(directory, execution)
                 identifier = initial["evidence_ids"][0]
                 adapter = FakeAdapter([{"evidence_ids": []},
-                                       step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier]), {"gaps": [], "content": None}])
+                                       step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier]), {"gaps": [], "edits": [], "content": None}])
                 asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
                 adapter.calls.pop(0)  # 고정한 문서를 훑는 호출
                 self.assertEqual([q["action"] for q in owner.queries], ["initial", "pinned_scan"])
@@ -539,7 +539,7 @@ class TemplateQuestionSourcesTests(QuestionHTTP):
         with TemporaryDirectory() as directory:
             owner = self.owner(directory, execution)
             adapter = FakeAdapter([{"evidence_ids": []}, step("read", material_id=None, start_line=1, line_count=2),
-                step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier]), {"gaps": [], "content": None}])
+                step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier]), {"gaps": [], "edits": [], "content": None}])
             asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
         self.assertEqual(owner.queries[2]["material_id"], "d1")
 

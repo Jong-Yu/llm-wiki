@@ -33,13 +33,13 @@ def _prompt(handoff, titles, part, items):
                                    {"document": titles[key], "passages": passages} for key, passages in documents.items()]}, ensure_ascii=False, separators=(",", ":"))
 
 
-async def read_parts(owner, adapter, handoff, registry, reads, count, room):
-    """묶음마다 고른 구절을 room 바이트 안에서 한 번의 조회 결과처럼 reads에 더하고, 훑은 범위를 돌려준다."""
+async def scan_parts(owner, adapter, handoff, count, reads):
+    """묶음마다 AI가 고른 구절을 모은다. 위키 쪽을 고르는 동안 함께 돌 수 있게 다른 단계의 결과를 쓰지 않는다."""
     from core.client.question import QuestionClientError
 
     documents = handoff["basis"].get("documents", [])
     titles = {item["id"]: item["title"] for item in documents}
-    kept, omitted, partial, used, offset, parts = [], [], [], 0, 0, 0
+    chosen_items, partial, offset, parts = [], [], 0, 0
     while offset is not None and offset < len(documents) and parts < scan_limit(handoff):
         owner.check_cancel()
         query = evidence_query("pinned_scan", offset=offset, limit=20)
@@ -61,22 +61,28 @@ async def read_parts(owner, adapter, handoff, registry, reads, count, room):
             owner.record(f"read-part-{parts:02d}.json", result)
             count(result["execution"])
             chosen = set(result["value"].get("evidence_ids", []))
-        for item in response["items"]:
-            if item["evidence_id"] not in chosen:
-                continue
-            length = len(json.dumps(item, ensure_ascii=False).encode())
-            if used + length > min(KEPT_BYTES, room):
-                # 본문을 싣지 못한 구절은 인용할 수 없다. 위치만 알려 AI가 다시 읽게 한다.
-                omitted.append({key: item[key] for key in ("material_id", "start_line", "end_line")})
-                continue
-            used += length
-            kept.append(item)
-            registry[item["evidence_id"]] = found[item["evidence_id"]]
+        chosen_items += [(item, found[item["evidence_id"]]) for item in response["items"] if item["evidence_id"] in chosen]
         parts += 1
         offset = response["next_offset"]
     unread = [item["id"] for item in documents[offset:]] if offset is not None else []
-    report = {"needed_but_not_included": omitted, "documents_partly_read": partial, "documents_not_read": unread}
-    if parts or unread:
-        reads.append({"query": {"action": "pinned_scan"}, "result": {"items": kept, **report}})
-    return {"action": "pinned_scan", "reason": "pinned_documents", "documents": len(documents), "parts": parts,
+    return {"items": chosen_items, "partial": partial, "unread": unread, "parts": parts, "documents": len(documents)}
+
+
+def add_parts(scan, registry, reads, room):
+    """고른 구절을 room 바이트 안에서 한 번의 조회 결과처럼 reads에 더하고, 훑은 범위를 돌려준다."""
+    kept, omitted, used = [], [], 0
+    for item, source in scan["items"]:
+        length = len(json.dumps(item, ensure_ascii=False).encode())
+        if used + length > min(KEPT_BYTES, room):
+            # 본문을 싣지 못한 구절은 인용할 수 없다. 위치만 알려 AI가 다시 읽게 한다.
+            omitted.append({key: item[key] for key in ("material_id", "start_line", "end_line")})
+            continue
+        used += length
+        kept.append(item)
+        registry[item["evidence_id"]] = source
+    partial, unread = scan["partial"], scan["unread"]
+    if scan["parts"] or unread:
+        reads.append({"query": {"action": "pinned_scan"}, "result": {
+            "items": kept, "needed_but_not_included": omitted, "documents_partly_read": partial, "documents_not_read": unread}})
+    return {"action": "pinned_scan", "reason": "pinned_documents", "documents": scan["documents"], "parts": scan["parts"],
             "kept": len(kept), "omitted": len(omitted), "documents_partly_read": partial, "documents_not_read": unread}
