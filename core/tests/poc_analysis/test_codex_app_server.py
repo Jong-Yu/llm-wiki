@@ -11,7 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from core.client.ai.codex import CodexAdapter
-from core.client.ai.codex_app_server import _Turn, _Wire, _arguments, _settings, _verify_config, execute
+from core.client.ai.codex_app_server import _Turn, _Wire, _Session, _arguments, _settings, _verify_config, execute
 from core.client.ai.contracts import AIAdapterError
 from core.common.json_codec import canonical_json_bytes
 
@@ -266,6 +266,36 @@ class AppServerAdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cleaned, [0, 1])
             self.assertEqual(json.loads((directory / "result.json").read_text()), {"content": "live"})
 
+    async def test_a_kept_session_takes_another_turn_and_ignores_late_notices(self):
+        thread, sent = str(uuid4()), []
+        notice = lambda method, turn_id, **extra: {"method": method, "params": {"threadId": thread, "turnId": turn_id, **extra}}
+        def answer(turn):
+            item = {"id": "a-" + turn, "type": "agentMessage", "phase": "final_answer"}
+            return [notice("item/started", turn, item={**item, "text": ""}),
+                    notice("item/completed", turn, item={**item, "text": json.dumps({"turn": turn})}),
+                    notice("turn/completed", turn, turn={"id": turn, "status": "completed"})]
+        class Wire:
+            pending, remaining, count, digest, stderr_digest = [], 0, 0, sha256(), sha256()
+            notices = [*answer("t1"), notice("thread/tokenUsage/updated", "t1", tokenUsage={"last": {"inputTokens": 9}}), *answer("t2")]
+            async def request(self, identity, method, params):
+                sent.append((identity, params["input"][0]["text"]))
+                return {"turn": {"id": f"t{len(sent)}"}}
+            async def receive(self):
+                return self.notices.pop(0)
+        session = _Session({}, None)
+        session.wire, session.thread, session.thread_id = Wire(), {}, thread
+        with TemporaryDirectory() as root:
+            for number, prompt in enumerate(("all evidence", "only new"), 1):
+                directory = Path(root) / str(number)
+                directory.mkdir()
+                output, observed, kept = await execute([], directory=directory, environment={}, prompt=prompt, schema={}, model=None,
+                                                       timeout=5, on_event=None, session=session, keep=True)
+                self.assertEqual(json.loads((directory / "result.json").read_text()), {"turn": f"t{number}"})
+                self.assertEqual((observed["thread_turn"], kept), (number, session))
+                self.assertNotIn(b"input_tokens", output)
+        self.assertEqual([text for _, text in sent], ["all evidence", "only new"])
+        self.assertEqual(len({identity for identity, _ in sent}), 2)
+
     async def test_streaming_turn_only_requests_selected_question_effort(self):
         for effort in ("low", "medium", "high", "invalid", None):
             environment = {} if effort is None else {"WIKI_AI_EFFORT": effort}
@@ -337,7 +367,7 @@ class AppServerAdapterTests(unittest.IsolatedAsyncioTestCase):
         schema = {"type": "object", "properties": {"content": {"type": "string"}}, "required": ["content"]}
         async def execute(executable, **kwargs):
             (kwargs["directory"] / "result.json").write_text('{"content":"live"}')
-            return canonical_json_bytes({"type": "turn.completed"}), {"transport": "app-server", "config_verified": True}
+            return canonical_json_bytes({"type": "turn.completed"}), {"transport": "app-server", "config_verified": True}, None
         adapter = CodexAdapter()
         adapter._capabilities = (["fixture"], "fixture")
         adapter._question_profile_checked = True

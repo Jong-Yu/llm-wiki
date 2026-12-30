@@ -1,5 +1,6 @@
 """답을 저장하기 전에 AI가 한 번 더 본다. 빠진 조건이나 지나친 단정이 있을 때만 답을 고친다."""
 
+from hashlib import sha256
 import json
 
 from core.client.ai.contracts import AIAdapterError
@@ -29,14 +30,26 @@ def enabled(handoff):
     return "template_ref" not in handoff and handoff.get("output", {}).get("answer_check") is True
 
 
+def sent_prompt(prompt, continuation, execution):
+    """어댑터가 실제로 보낸 글. 대화가 열려 있었으면 이어 보낸 글이고, 아니면 전체 글이다."""
+    if continuation is not None and execution.get("prompt_sha256") == sha256(continuation.encode()).hexdigest():
+        return continuation
+    return prompt
+
+
 async def review(owner, adapter, step, prompt, count, *, check_quotes, max_bytes):
     """((고친 단계, 실행 정보, 보낸 글), 기록). 고칠 것이 없거나 점검이 실패하면 앞의 값은 None이고 초안을 그대로 쓴다."""
+    # 답을 쓴 대화가 열려 있으면 자료와 초안을 다시 보내지 않고 점검할 내용만 이어 보낸다.
+    continuation = (GUIDE + (quote_check.PROMPT_GUIDE if check_quotes else "")
+                    + "The question and the evidence are those given earlier in this conversation. The draft is the content of your last answer. "
+                    "Now act as a separate reviewer: do not assume the draft is right because you wrote it.\n")
     prompt = (GUIDE + (quote_check.PROMPT_GUIDE if check_quotes else "") + DATA + prompt[prompt.index(DATA) + len(DATA):]
               + "\n" + json.dumps({"draft": step["content"]}, ensure_ascii=False))
     if len(prompt.encode()) > max_bytes:
         return None, {"result": "skipped_input_limit"}
     try:
-        result = await owner.guarded_model(adapter, prompt, SCHEMA, directory=owner.directory / "answer-check", allow_preview=False)
+        result = await owner.guarded_model(adapter, prompt, SCHEMA, directory=owner.directory / "answer-check", allow_preview=False,
+                                           continuation=continuation)
     except AIAdapterError as error:
         # 점검만 실패했으면 이미 쓴 답을 살린다. 취소와 사용권 상실은 그대로 멈춘다.
         owner.check_cancel()
@@ -46,8 +59,8 @@ async def review(owner, adapter, step, prompt, count, *, check_quotes, max_bytes
     owner.record("answer-check.json", result)
     count(result["execution"])
     value = result["value"]
-    report = {"gaps": len(value["gaps"])}
-    if not value["gaps"] or not (value["content"] or "").strip():
+    report = {"gaps": sum(1 for gap in value["gaps"] if gap.strip())}
+    if not report["gaps"] or not (value["content"] or "").strip():
         return None, {"result": "kept", **report}
     revised = {**step, "content": value["content"], "evidence_ids": quote_check.marked_ids(value["content"])}
-    return (revised, result["execution"], prompt), {"result": "revised", **report}
+    return (revised, result["execution"], sent_prompt(prompt, continuation, result["execution"])), {"result": "revised", **report}

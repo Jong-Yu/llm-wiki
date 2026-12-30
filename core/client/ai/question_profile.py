@@ -30,6 +30,9 @@ SETTINGS = (
     "include_environment_context",
     "include_environment_context_time",
 )
+# 도구를 쓰지 않는 질문 호출마다 붙던 약 3,000토큰의 권한·스킬 안내를 뺀다. 권한 자체는 그대로다.
+# 문서 추출의 재개 지문(extraction_profile.configuration)이 바뀌지 않게 SETTINGS와 나눠 둔다.
+QUESTION_SETTINGS = (*SETTINGS, "include_permissions_instructions", "skills.include_instructions")
 
 # Claude 질문 답변의 추론 강도(D-179). 이미 고정된 근거를 정리하는 일이라 low에서 품질은 같고
 # 토큰·시간이 약 1/3 줄었다. CLI가 --effort를 모르면 요청하지 않고 기록에 남긴다.

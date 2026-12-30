@@ -2,6 +2,7 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+import re
 
 from jsonschema import Draft202012Validator
 from core.common.json_codec import canonical_json_hash
@@ -276,6 +277,33 @@ def _cache_layout_prompt(handoff, instruction, value, reads, compact, available,
             + (_REPEATED_ITEM_GUIDE if compact != reads else "") + tail)
 
 
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _without_fingerprints(value):
+    """AI가 쓰지 않는 64자리 판본 지문을 뺀다. 문서 하나에 다섯 개씩 붙어 질문마다 수천 토큰을 쓴다."""
+    if isinstance(value, dict):
+        return {key: _without_fingerprints(item) for key, item in value.items()
+                if not (isinstance(item, str) and _FINGERPRINT.match(item))}
+    if isinstance(value, list):
+        return [_without_fingerprints(item) for item in value]
+    return value
+
+
+def continuation_prompt(handoff, reads, sent, *, select_tools=False, source_budget=None):
+    """앞 단계의 대화에 이어 보낼 글. 앞에서 보낸 지침·자료는 다시 보내지 않고 새로 읽은 근거와 남은 횟수만 알린다."""
+    available = 0 if source_budget is not None else evidence_read_limit(handoff) - len(reads)
+    known, new = ({read["query"]["action"] for read in part} for part in (reads[:sent], reads[sent:]))
+    allowed = "The next step must be answer or clarify;" if interaction.can_clarify(handoff) else "The next step must be answer;"
+    return ("Below is the evidence read since your last step. All earlier instructions and evidence still apply. "
+            "Return the next JSON step matching the schema. "
+            + ("".join(guide for action, guide in _TOOL_SELECTION_DETAILS.items() if action in new - known) if select_tools else "")
+            + _remaining_queries(available).replace("The next step must be answer;", allowed)
+            + question_review.DATA
+            + json.dumps({"evidence_reads": _without_fingerprints(reads[sent:])}, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":")))
+
+
 def _brief_materials(materials):
     """문서가 많고 첨부가 길어 입력이 넘칠 때만, 목록에서 AI가 쓰지 않는 판본 지문을 뺀다."""
     unused = ("source_revision", "state_revision", "graph_revision", "history_revision")
@@ -406,8 +434,17 @@ async def run_grounded_model(owner, adapter, handoff, *, select_tools=False, che
     if handoff.get("template_ref") is not None:
         # 등록 양식은 출력 예산이 따로 있어 구절 대조·근거 상태를 붙이지 않는다.
         check_quotes = report_support = False
-    return await _GroundedRun(owner, adapter, handoff, select_tools=select_tools, check_quotes=check_quotes,
-                              report_support=report_support, cache_layout=cache_layout).run()
+    keeps_thread = hasattr(adapter, "keep_thread") and handoff.get("template_ref") is None
+    if keeps_thread:
+        # 답변 단계와 점검이 한 대화를 이어 써서, 이미 보낸 자료를 새 입력으로 다시 보내지 않는다.
+        adapter.keep_thread = True
+    try:
+        return await _GroundedRun(owner, adapter, handoff, select_tools=select_tools, check_quotes=check_quotes,
+                                  report_support=report_support, cache_layout=cache_layout).run()
+    finally:
+        if keeps_thread:
+            adapter.keep_thread = False
+            await adapter.close_thread()
 
 
 def _step_error(step, schema):
@@ -429,6 +466,7 @@ class _GroundedRun:
         self.max_reads, self.max_context = evidence_read_limit(handoff), MAX_CONTEXT_BYTES
         # reads는 AI에 보여 준 근거, registry는 그 근거의 인용 번호별 출처다.
         self.reads, self.registry = [], {}
+        self.sent = 0  # AI에게 이미 보낸 reads 수
         self.usage, self.invocations, self.automatic_reads = [], [], []
         self.context_limits, self.template_attempts = [], []
 
@@ -446,14 +484,17 @@ class _GroundedRun:
                 return written
         for index in range(MAX_READS + 1):
             self.owner.check_cancel()
-            prompt, schema, budget = self.model_input(index)
-            step, execution = await self.ask(index, prompt, schema, budget)
+            full_prompt, schema, budget = self.model_input(index)
+            step, execution, prompt = await self.ask(index, full_prompt, schema, budget)
             # 자기 보고 칸은 다른 동작 검사에 섞이지 않게 먼저 떼어 낸다. 답이 아닌 단계의 값은 무시한다.
             level, gaps = step.pop("support", None), step.pop("support_gaps", [])
             if step["action"] in {"answer", "clarify"}:
                 answer = self.answer(index, step, execution)
                 if step["action"] == "answer" and question_review.enabled(self.handoff):
-                    answer, prompt = await self.reviewed(index, step, execution, answer, prompt)
+                    answer, revised_prompt = await self.reviewed(index, step, execution, answer, full_prompt)
+                    if revised_prompt is not None:
+                        prompt = revised_prompt
+                        level = None  # 초안이 스스로 적은 부족한 점은 고친 답에 맞지 않는다.
                 if level is not None and step["action"] == "answer":
                     gaps = [gap.strip() for gap in gaps if gap.strip()][:MAX_SUPPORT_GAPS]
                     answer["support"] = {"level": level, "gaps": gaps}
@@ -542,13 +583,16 @@ class _GroundedRun:
                 " The model-call budget is exhausted. Return answer now and state any unresolved evidence limitation; do not request another action."}
         options = {"select_tools": self.select_tools, "check_quotes": self.check_quotes,
                    "report_support": self.report_support, "cache_layout": self.cache_layout, "max_bytes": self.max_context}
-        prompt = grounding_prompt(handoff, self.reads, **options)
+        reads = self.reads
+        if handoff.get("template_ref") is None:
+            handoff, reads = {**handoff, "basis": _without_fingerprints(handoff["basis"])}, _without_fingerprints(reads)
+        prompt = grounding_prompt(handoff, reads, **options)
         budget = (source_answer_budget(self.handoff, len(prompt.encode()), self.max_context, len(self.reads))
                   if self.template_prefetch
                   else next_page_budget(len(prompt.encode()), self.max_context, len(self.reads))
                   if self.handoff.get("pinned_scan_read") else None)
         if budget is not None:
-            prompt = grounding_prompt(handoff, self.reads, source_budget=budget, **options)
+            prompt = grounding_prompt(handoff, reads, source_budget=budget, **options)
         schema = deepcopy(STEP_SCHEMA)
         if "template_output_budget" in handoff:
             schema["properties"]["content"]["maxLength"] = TEMPLATE_MAX_CONTENT_CHARACTERS
@@ -570,6 +614,9 @@ class _GroundedRun:
         # 일반 답변은 action=answer의 공개 content만 미확정 본문으로 전달한다. 양식의 내부 편집 계획은 검증 뒤에만 보인다.
         options = {"directory": self.owner.directory / f"evidence-step-{index:02d}",
                    "allow_preview": False, "stream_answer": not templated}
+        if index and not templated:
+            options["continuation"] = continuation_prompt(self.handoff, self.reads, self.sent, select_tools=self.select_tools,
+                                                          source_budget=budget)
         if self.cache_layout:
             options["cache_prefix_characters"] = _cache_prefix_characters(prompt, self.handoff)
         if interaction.enabled(self.handoff):
@@ -581,11 +628,13 @@ class _GroundedRun:
                                           attempts=self.template_attempts, **options)
         else:
             result = await self.owner.guarded_model(self.adapter, prompt, schema, **options)
+        self.sent = len(self.reads)
         self.owner.record(f"evidence-model-{index:02d}.json", result)
         if _step_error(result["value"], schema):
             raise AIAdapterError("ai_invalid_result")
         self.count(result["execution"])
-        return result["value"], result["execution"]
+        execution = result["execution"]
+        return result["value"], execution, question_review.sent_prompt(prompt, options.get("continuation"), execution)
 
     def clarification(self, step):
         """되묻는 단계의 질문과 선택지를 확인한다. 함께 쓸 수 없는 칸은 ask의 단계 스키마가 이미 거부했다."""
@@ -598,13 +647,22 @@ class _GroundedRun:
         except (ValueError, KeyError) as error:
             raise AIAdapterError("ai_invalid_result") from error
 
+    @staticmethod
+    def worse_cited(answer, draft):
+        """고친 답이 인용을 모두 잃었거나, 원문에서 찾지 못한 구절이 초안보다 늘었는지."""
+        def unmatched(value):
+            return value["execution"].get("question_quote_check", {}).get("not_found", 0)
+        return bool(draft["evidence_ids"]) and not answer["evidence_ids"] or unmatched(answer) > unmatched(draft)
+
     async def reviewed(self, index, step, execution, draft, prompt):
-        """빠진 조건이나 지나친 단정이 있으면 고친 답을 쓴다. 고친 답의 인용이 맞지 않으면 초안을 쓴다."""
+        """(쓸 답, 고친 답을 만들 때 보낸 글)을 돌려준다. 고칠 것이 없거나 고친 답의 인용이 맞지 않으면 초안과 None이다."""
         revised, report = await question_review.review(
             self.owner, self.adapter, step, prompt, self.count, check_quotes=self.check_quotes, max_bytes=self.max_context)
         if revised is not None:
             try:
                 answer = self.answer(index, revised[0], revised[1], name="revised")
+                if self.worse_cited(answer, draft):
+                    raise AIAdapterError("ai_invalid_result")
             except AIAdapterError:
                 report["result"] = "rejected"
             else:
@@ -612,7 +670,7 @@ class _GroundedRun:
                 return answer, revised[2]
             self.owner.emit("answer_preview", content=draft["value"]["content"], saved=False, origin="client_reported")
         draft["execution"].update(question_answer_review=report, token_usage=self.token_usage())
-        return draft, prompt
+        return draft, None
 
     def token_usage(self):
         return {"origin": "provider_reported", "reports": self.usage} if self.usage else None

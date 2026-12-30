@@ -18,7 +18,7 @@ from core.runtime.client_platform import is_windows, write_new
 from core.runtime.client_process import start_owned_process
 from .codex_diagnostics import failure_code
 from .contracts import AIAdapterError, MAX_EVENTS, MAX_RESULT_BYTES, MAX_TRACE_BYTES
-from .question_profile import FILENAME, INSTRUCTIONS, SETTINGS, question_effort
+from .question_profile import FILENAME, INSTRUCTIONS, QUESTION_SETTINGS, question_effort
 
 _STATUS_NOTICES = {"account/updated", "account/rateLimits/updated", "deprecationNotice", "configWarning",
                    "remoteControl/status/changed"}
@@ -39,7 +39,7 @@ def _settings(directory):
         "agents.enabled": False, "suppress_unstable_features_warning": True,
         "features.skip_host_skill_discovery": True,
         "features.omit_skill_descriptions": True,
-        **dict.fromkeys(SETTINGS, False),
+        **dict.fromkeys(QUESTION_SETTINGS, False),
         **{"features." + key: False for key in (*_DISABLED, "code_mode", "code_mode_only")},
     }
 
@@ -179,8 +179,9 @@ class _Wire:
 
 
 class _Turn:
-    def __init__(self, thread_id, turn_id, callback):
+    def __init__(self, thread_id, turn_id, callback, finished=()):
         self.thread_id, self.turn_id, self.callback = thread_id, turn_id, callback
+        self.finished = finished
         self.items = {}
         self.final = None
         self.usage = None
@@ -219,6 +220,8 @@ class _Turn:
             return
         turn = params.get("turn")
         turn = turn if isinstance(turn, dict) else {}
+        if params.get("threadId") == self.thread_id and params.get("turnId", turn.get("id")) in self.finished:
+            return  # 같은 대화에서 이미 끝난 차례의 늦은 알림이다.
         if params.get("threadId") != self.thread_id or params.get("turnId", turn.get("id")) != self.turn_id:
             raise AIAdapterError("ai_session_mismatch")
         if method == "turn/started":
@@ -289,26 +292,33 @@ class _Turn:
         raise AIAdapterError("ai_unexpected_tool_activity")
 
 
-async def _session(executable, settings, directory, environment, *, prompt=None, schema=None, model=None, callback=None):
-    from .codex import _cleanup, finish_cleanup
-    process = await start_owned_process(_arguments(executable, settings), cwd=directory, env=environment,
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    job = getattr(process, "_wiki_job", None)
-    wire = _Wire(process)
-    turn_requested = False
-    try:
+class _Session:
+    """app-server 프로세스 하나. 대화를 열면 같은 대화에 차례를 이어 보낼 수 있고, 앞부분은 제공자 캐시로 읽힌다."""
+
+    def __init__(self, settings, directory):
+        self.settings, self.directory = settings, directory
+        self.process = self.wire = self.job = self.thread = self.thread_id = None
+        self.servers, self.finished, self.requests = set(), set(), 10
+        self.turn_requested = False
+
+    async def start(self, executable, environment, *, require_disabled):
+        self.process = await start_owned_process(_arguments(executable, self.settings), cwd=self.directory, env=environment,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        self.job = getattr(self.process, "_wiki_job", None)
+        self.wire = wire = _Wire(self.process)
         if is_windows():
-            process.stdin.write(b"\0")
-            await process.stdin.drain()
+            self.process.stdin.write(b"\0")
+            await self.process.stdin.drain()
         await wire.request(1, "initialize", {"clientInfo": {"name": "llm_wiki", "version": "0.1.2"},
                                             "capabilities": {"experimentalApi": False}})
         await wire.send({"method": "initialized", "params": {}})
-        response = await wire.request(2, "config/read", {"cwd": str(directory), "includeLayers": False})
-        servers = _verify_config(response.get("config"), settings, require_disabled=prompt is not None)
+        response = await wire.request(2, "config/read", {"cwd": str(self.directory), "includeLayers": False})
+        self.servers = _verify_config(response.get("config"), self.settings, require_disabled=require_disabled)
         if any(notice.get("method") not in _STATUS_NOTICES for notice in wire.pending):
             raise AIAdapterError("ai_unexpected_tool_activity")
-        if prompt is None:
-            return servers
+
+    async def open_thread(self, model):
+        wire, directory = self.wire, self.directory
         if model is None:
             catalog = await wire.request(5, "model/list", {})
             entries = catalog.get("data")
@@ -319,15 +329,13 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
             if len(defaults) != 1 or not isinstance(defaults[0], str) or not 1 <= len(defaults[0]) <= 200:
                 raise AIAdapterError("ai_cli_incompatible")
             model = defaults[0]
-        config = {key: value for key, value in settings.items() if not key.startswith("mcp_servers.")}
-        config["mcp_servers"] = {name: {"enabled": False} for name in servers}
-        params = {"cwd": str(directory), "ephemeral": True, "approvalPolicy": "never", "sandbox": "read-only",
-                  "baseInstructions": INSTRUCTIONS, "developerInstructions": "", "config": config}
-        if model is not None:
-            params["model"] = model
-        thread = await wire.request(3, "thread/start", params)
+        config = {key: value for key, value in self.settings.items() if not key.startswith("mcp_servers.")}
+        config["mcp_servers"] = {name: {"enabled": False} for name in self.servers}
+        self.thread = thread = await wire.request(3, "thread/start", {
+            "cwd": str(directory), "ephemeral": True, "approvalPolicy": "never", "sandbox": "read-only",
+            "baseInstructions": INSTRUCTIONS, "developerInstructions": "", "config": config, "model": model})
         try:
-            thread_id = str(UUID(thread["thread"]["id"]))
+            self.thread_id = str(UUID(thread["thread"]["id"]))
         except (KeyError, TypeError, ValueError, AttributeError):
             raise AIAdapterError("ai_invalid_session") from None
         sandbox = thread.get("sandbox")
@@ -337,51 +345,81 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
                 or not isinstance(sandbox, dict) or sandbox.get("type") != "readOnly"
                 or sandbox.get("networkAccess") is not False):
             raise AIAdapterError("ai_cli_incompatible")
-        turn_params = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}], "outputSchema": schema}
+
+    async def turn(self, directory, *, prompt, schema, callback):
+        wire = self.wire
+        if self.finished:
+            # 출력 한도는 차례마다 새로 센다.
+            wire.remaining, wire.count = MAX_TRACE_BYTES, 0
+            wire.pending = []
+        params = {"threadId": self.thread_id, "input": [{"type": "text", "text": prompt}], "outputSchema": schema}
         # 생각 깊이를 고르지 않았으면 Codex 기본값을 유지한다(D-186).
         effort = question_effort()
         if effort is not None:
-            turn_params["effort"] = effort
-        turn_requested = True
-        turn = await wire.request(4, "turn/start", turn_params)
+            params["effort"] = effort
+        self.turn_requested = True
+        self.requests += 1
+        turn = await wire.request(self.requests, "turn/start", params)
         turn_value = turn.get("turn")
         turn_id = turn_value.get("id") if isinstance(turn_value, dict) else None
-        if not isinstance(turn_id, str) or not 1 <= len(turn_id) <= 256:
+        if not isinstance(turn_id, str) or not 1 <= len(turn_id) <= 256 or turn_id in self.finished:
             raise AIAdapterError("ai_invalid_events")
-        state = _Turn(thread_id, turn_id, callback)
+        state = _Turn(self.thread_id, turn_id, callback, self.finished)
         for notice in wire.pending:
             state.accept(notice)
         while not state.completed:
             state.accept(await wire.receive())
+        self.finished.add(turn_id)
         write_new(directory / "result.json", state.final.encode("utf-8"))
-        if isinstance(thread.get("model"), str):
-            state.events[-1]["model"] = thread["model"]
+        if isinstance(self.thread.get("model"), str):
+            state.events[-1]["model"] = self.thread["model"]
         return b"".join(canonical_json_bytes(event) for event in state.events), {
-            "transport": "app-server", "config_verified": True, "mcp_disabled_count": len(servers),
-            "retry_notices": state.retries,
+            "transport": "app-server", "config_verified": True, "mcp_disabled_count": len(self.servers),
+            "thread_turn": len(self.finished), "retry_notices": state.retries,
             "raw_stdout_sha256": wire.digest.hexdigest(), "raw_stderr_sha256": wire.stderr_digest.hexdigest()}
-    except AIAdapterError as error:
-        if not turn_requested and error.code == "ai_incomplete_turn":
-            raise AIAdapterError("ai_cli_incompatible") from error
-        raise
-    finally:
-        cleanup = asyncio.create_task(_cleanup(process, wire.tasks))
+
+    async def close(self):
+        if self.process is None:
+            return
+        from .codex import _cleanup, finish_cleanup
+        process, self.process = self.process, None
+        cleanup = asyncio.create_task(_cleanup(process, self.wire.tasks if self.wire is not None else []))
         cancelled = await finish_cleanup(cleanup)
         try:
             cleanup.result()
         finally:
-            if job is not None:
-                job.close()
+            if self.job is not None:
+                self.job.close()
         if cancelled is not None:
             raise cancelled
 
 
-async def execute(executable, *, directory, environment, prompt, schema, model, timeout, on_event):
+async def execute(executable, *, directory, environment, prompt, schema, model, timeout, on_event, session=None, keep=False):
+    """(기록, 관측값, 이어 쓸 대화)를 돌려준다. session을 받으면 그 대화에 이어 보내고, keep이 아니거나 실패하면 닫는다."""
     async def run():
-        settings = _settings(directory)
-        servers = await _session(executable, settings, directory, environment)
-        for name in sorted(servers):
-            settings['mcp_servers.' + name + '.enabled'] = False
-        return await _session(executable, settings, directory, environment,
-                              prompt=prompt, schema=schema, model=model, callback=on_event)
-    return await asyncio.wait_for(run(), timeout)
+        nonlocal session
+        if session is None:
+            settings = _settings(directory)
+            discovery = _Session(settings, directory)
+            try:
+                await discovery.start(executable, environment, require_disabled=False)
+            finally:
+                await discovery.close()
+            for name in sorted(discovery.servers):
+                settings['mcp_servers.' + name + '.enabled'] = False
+            session = _Session(settings, directory)
+            await session.start(executable, environment, require_disabled=True)
+            await session.open_thread(model)
+        return await session.turn(directory, prompt=prompt, schema=schema, callback=on_event)
+    done = False
+    try:
+        output, streamed = await asyncio.wait_for(run(), timeout)
+        done = True
+    except AIAdapterError as error:
+        if error.code == "ai_incomplete_turn" and (session is None or not session.turn_requested):
+            raise AIAdapterError("ai_cli_incompatible") from error
+        raise
+    finally:
+        if session is not None and not (done and keep):
+            await session.close()
+    return output, streamed, session if keep else None

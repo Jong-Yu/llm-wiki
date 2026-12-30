@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 from core.client.ai.contracts import AIAdapterError
 from core.client.ai.codex import _strict_schema
 from core.client.question_ai import answer_payload, assemble_question, question_answer_schema
-from core.client.question_grounding import STEP_SCHEMA, grounding_prompt, run_grounded_model
+from core.client.question_grounding import STEP_SCHEMA, _without_fingerprints, grounding_prompt, run_grounded_model
 from core.client.question_interaction import CONTRACT, clarification, step_schema, validate_input
 from core.client.question_streaming import GroundedAnswerPreview
 from core.client.question_template_writer import part_schema, run_template_parts
@@ -208,7 +208,7 @@ class InteractionExecutionTests(unittest.IsolatedAsyncioTestCase):
                 data = prompt_data(prompt)
                 self.assertEqual(data["continuation"]["exchanges"], exchanges)
                 self.assertEqual(data["question"], value["question"])
-                self.assertEqual(data["materials"], value["basis"])
+                self.assertEqual(data["materials"], _without_fingerprints(value["basis"]))
                 self.assertIn("not factual source evidence, expert approval", prompt)
                 self.assertEqual("clarification" in result["value"], action == "clarify")
                 self.assertEqual(len(adapter.calls), 1)

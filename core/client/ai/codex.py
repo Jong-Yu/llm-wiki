@@ -415,6 +415,8 @@ class CodexAdapter:
         self.on_event = on_event
         self.compact_extraction = compact_extraction
         self.persist_session = False
+        # 켜 두면 답변 단계의 대화를 닫지 않고 다음 단계가 이어 쓴다. 다 쓰면 close_thread로 닫는다.
+        self.keep_thread, self._thread = False, None
         self.session_id = None
         self._session_usage = {}
         self._question_profile_checked = False
@@ -548,9 +550,10 @@ class CodexAdapter:
         instructions = profile.INSTRUCTIONS.encode("utf-8")
         path = directory / profile.FILENAME
         write_new(path, instructions)
-        settings = {"model_instructions_file": str(path), **dict.fromkeys(profile.SETTINGS, False)}
+        switched_off = profile.SETTINGS if extraction else profile.QUESTION_SETTINGS
+        settings = {"model_instructions_file": str(path), **dict.fromkeys(switched_off, False)}
         arguments = ["-c", "model_instructions_file=" + json.dumps(str(path)), "--enable", profile.FEATURE]
-        for setting in profile.SETTINGS:
+        for setting in switched_off:
             arguments.extend(["-c", setting + "=false"])
         effort = None if extraction else profile.question_effort()
         if effort is not None:
@@ -563,8 +566,33 @@ class CodexAdapter:
 
     async def run(self, *, prompt, schema, directory, output_schema=None, on_event=None, session_id=None,
                   web_search=False, question_profile=False, template_profile=False, stream_answer=False, images=None,
-                  extraction_profile=False):
-        """전체 prompt/schema로 한 번 실행해 {'value': 결과 dict, 'execution': 관측 기록}을 반환한다."""
+                  extraction_profile=False, continuation=None):
+        """전체 prompt/schema로 한 번 실행해 {'value': 결과 dict, 'execution': 관측 기록}을 반환한다.
+
+        앞 단계의 대화가 열려 있으면 prompt 대신 새로 알릴 내용인 continuation만 그 대화에 보낸다.
+        """
+        thread, self._thread = self._thread, None
+        if thread is not None and (continuation is None or not question_profile):
+            await thread.close()
+            thread = None
+        try:
+            return await self._run(prompt=prompt if thread is None else continuation, schema=schema, directory=directory,
+                output_schema=output_schema, on_event=on_event, session_id=session_id, web_search=web_search,
+                question_profile=question_profile, template_profile=template_profile,
+                stream_answer=stream_answer or thread is not None, images=images,
+                extraction_profile=extraction_profile, thread=thread)
+        except BaseException:
+            if thread is not None:
+                await thread.close()
+            raise
+
+    async def close_thread(self):
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            await thread.close()
+
+    async def _run(self, *, prompt, schema, directory, output_schema, on_event, session_id, web_search, question_profile,
+                   template_profile, stream_answer, images, extraction_profile, thread):
         self._check_options(prompt, schema, output_schema, session_id, web_search=web_search,
             question_profile=question_profile, template_profile=template_profile, stream_answer=stream_answer,
             images=images, extraction_profile=extraction_profile)
@@ -617,9 +645,9 @@ class CodexAdapter:
                 raise AIAdapterError("ai_cli_incompatible")
             if stream_answer:
                 from .codex_app_server import execute
-                output, streamed = await execute(executable, directory=directory, environment=environment,
+                output, streamed, self._thread = await execute(executable, directory=directory, environment=environment,
                     prompt=prompt, schema=effective_schema, model=self.model, timeout=self.timeout_seconds,
-                    on_event=callback)
+                    on_event=callback, session=thread, keep=self.keep_thread)
                 code, stderr = 0, b""
                 metadata.update(answer_stream=streamed, returncode=code,
                     normalized_events_sha256=sha256(output).hexdigest(),

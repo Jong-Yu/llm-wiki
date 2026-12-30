@@ -54,7 +54,9 @@ def clean_terms(value):
 
 async def execute(args, question):
     adapter = create_adapter(args.ai_provider, cli=args.ai_cli, model=args.ai_model, timeout_seconds=args.ai_timeout)
-    result = await adapter.run(prompt=PROMPT + question, schema=SCHEMA, directory=args.work_dir / "invocation")
+    # Codex의 기본 작업 안내(약 6,500토큰)를 빼고 질문용 짧은 안내로 부른다.
+    options = {"question_profile": True} if args.ai_provider == "codex" else {}
+    result = await adapter.run(prompt=PROMPT + question, schema=SCHEMA, directory=args.work_dir / "invocation", **options)
     return clean_terms(result["value"])
 
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from core.client.ai.contracts import AIAdapterError
 from core.client.question import QuestionClientError
-from core.client.question_grounding import (
+from core.client.question_grounding import (_without_fingerprints,
     MAX_CONTEXT_BYTES, MAX_READS, STEP_SCHEMA, grounding_prompt, run_grounded_model,
 )
 from core.client.transport import AnalysisClientError
@@ -168,7 +168,7 @@ class ToolSelectionLoopTests(unittest.IsolatedAsyncioTestCase):
             step("answer", content="Alpha condition [[s1:2:2]]", evidence_ids=["s1:2:2"])])
         result, prompt = await run_grounded_model(owner, adapter, self.handoff, select_tools=True)
         self.assertEqual(trace, ["model", "query:read", "model"])
-        self.assertEqual(adapter.calls[0]["prompt"], grounding_prompt(self.handoff, [], select_tools=True))
+        self.assertEqual(adapter.calls[0]["prompt"], grounding_prompt({**self.handoff, "basis": _without_fingerprints(self.handoff["basis"])}, [], select_tools=True))
         self.assertEqual([call["schema"] for call in adapter.calls], [STEP_SCHEMA, STEP_SCHEMA])
         self.assertEqual(result["value"]["content"], "Alpha condition [1]")
         self.assertEqual(result["evidence_ids"], ["s1:2:2"])

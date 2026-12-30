@@ -13,7 +13,8 @@ from jsonschema import Draft202012Validator
 from core.client.ai.contracts import AIAdapterError
 from core.client.question import _QuestionExecution, QuestionClientError
 from core.client.question_ai import assemble_question, answer_payload, question_answer_schema
-from core.client.question_grounding import grounding_prompt, run_grounded_model, MAX_CONTEXT_BYTES, MAX_READS, STEP_SCHEMA
+from core.client.question_grounding import (_without_fingerprints, grounding_prompt, run_grounded_model, MAX_CONTEXT_BYTES,
+                                            MAX_READS, STEP_SCHEMA)
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.personal.question_grounding import INSTRUCTIONS
@@ -268,6 +269,40 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["execution"]["prompt_sha256"], sha256(prompt.encode()).hexdigest())
                 self.assertEqual([values["content"] for kind, values in owner.events if kind == "answer_preview"][-1], "검증합니다. [1]")
 
+    async def test_a_revision_that_loses_its_citations_or_gives_no_reason_keeps_the_draft(self):
+        for number, (value, expected) in enumerate((
+                ({"gaps": ["x"], "content": "인용이 사라진 답"}, "rejected"),
+                ({"gaps": ["  "], "content": "검증합니다. [[s1:5:5]]"}, "kept"),
+                ({"gaps": ["x"], "content": "닫히지 않은 표식 [[s1:2:2|구절\n입니다"}, "rejected"))):
+            with self.subTest(number):
+                self.root = Path(self.temp.name).resolve() / f"keep{number}"
+                owner, adapter = self.checked(value)
+                result, _ = await run_grounded_model(owner, adapter, self.handoff)
+                self.assertEqual(result["value"]["content"], "검증합니다. [1]")
+                self.assertEqual(result["execution"]["question_answer_review"]["result"], expected)
+
+    async def test_a_kept_thread_gets_only_new_evidence_and_is_closed(self):
+        class ThreadAdapter(FakeAdapter):
+            keep_thread, closed, sent = False, 0, ()
+
+            async def run(self, *, continuation=None, **options):
+                assert self.keep_thread
+                self.sent = (*self.sent, continuation)
+                return await super().run(**{**options, "prompt": continuation or options["prompt"]})
+
+            async def close_thread(self):
+                self.closed += 1
+
+        owner, adapter = self.checked({"gaps": ["예외 누락"], "content": "검증합니다. [[s1:2:2]] 예외. [[s1:5:5]]"})
+        adapter = ThreadAdapter(adapter.values)
+        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertIsNone(adapter.sent[0])
+        self.assertIn("Except during maintenance.", adapter.sent[2])
+        self.assertNotIn(evidence()["items"][0]["text"], adapter.sent[2])
+        self.assertEqual(prompt, adapter.sent[3])
+        self.assertEqual(result["execution"]["prompt_sha256"], sha256(prompt.encode()).hexdigest())
+        self.assertEqual((adapter.closed, adapter.keep_thread), (1, False))
+
     async def test_cancelling_during_the_check_still_stops_the_question(self):
         owner, adapter = self.checked(AIAdapterError("ai_cancelled"))
         with self.assertRaises(AIAdapterError):
@@ -314,7 +349,10 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(adapter.calls), 2)
         self.assertEqual(result["value"]["content"], "확인 [1]")
         self.assertEqual(result["evidence_ids"], ["s1:2:2"])
-        self.assertEqual(adapter.calls[0]["prompt"], assemble_question(self.handoff, record_for(self.handoff)))
+        # 판본 지문은 AI가 쓰지 않으므로 보내지 않는다. 나머지는 같다.
+        expected = {**self.handoff, "basis": _without_fingerprints(self.handoff["basis"])}
+        self.assertEqual(adapter.calls[0]["prompt"], grounding_prompt(expected, []))
+        self.assertNotRegex(adapter.calls[0]["prompt"], "[0-9a-f]{64}")
 
     async def test_answer_cannot_add_an_unread_citation_or_manual_number(self):
         for index, final in enumerate((

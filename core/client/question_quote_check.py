@@ -33,7 +33,7 @@ PROMPT_GUIDE = (
 
 def marked_ids(content):
     """본문 표식의 근거 ID를 첫 등장 순서로 모은다. 구절이 붙은 표식에서도 ID만 읽는다."""
-    return list(dict.fromkeys(match["id"].strip() for match in _MARKER.finditer(content)))
+    return list(dict.fromkeys((match["id"] or match["open"]).strip() for match in _MARKER.finditer(content)))
 
 
 def check_excerpts(content, registry):
