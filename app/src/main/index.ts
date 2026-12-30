@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, session } from 'electron';
+import { app, BrowserWindow, dialog, protocol, session } from 'electron';
 import { installAppLifetime, showAppWindow } from './windows/appLifetime';
 import type { Event, WebContents } from 'electron';
 import appIcon from '../../design/brand/llm-wiki-icon.png?asset';
@@ -16,6 +16,12 @@ import { getRendererLocation } from './windows/rendererLocation';
 import { createAppUpdater } from './updates/AppUpdater';
 import { registerUpdateHandlers } from './ipc/registerUpdateHandlers';
 import { useServerApiSession } from './backend/serverFetch';
+import { registerOfficeScheme } from './backend/OfficeDocument';
+import {
+  officePagesCommand,
+  officePagesRequest,
+  renderOfficePages,
+} from './officePagesCommand';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -51,6 +57,8 @@ async function startApp(): Promise<void> {
     });
     app.once('will-quit', stopTheme);
   }
+  // 개인 실행기가 AI에 붙일 PPT 쪽 그림을 이 앱으로 그리게 합니다.
+  process.env.WIKI_OFFICE_PAGES_COMMAND = officePagesCommand();
   // 명시한 외부 환경의 별칭을 맞춥니다. 설치 패키지의 기본 환경은 설정 초기화에서 선택합니다.
   const clientRoot =
     process.env.WIKI_CLIENT_ROOT || process.env.WIKI_ANALYSIS_PROJECT_ROOT;
@@ -159,7 +167,7 @@ async function startApp(): Promise<void> {
 }
 
 app.on('window-all-closed', (): void => {
-  if (process.platform !== 'darwin') app.quit();
+  if (officePages === null && process.platform !== 'darwin') app.quit();
 });
 
 const instancePath = join(app.getPath('userData'), 'running-instance.json');
@@ -181,12 +189,24 @@ async function explainRunningInstance(): Promise<void> {
   app.quit();
 }
 
-if (!ensureInstallFolderAccess()) {
+const officePages = officePagesRequest();
+registerOfficeScheme(protocol);
+
+if (officePages !== null) {
+  void renderOfficePages(officePages).then(
+    (): void => app.exit(0),
+    (): void => app.exit(1),
+  );
+} else if (!ensureInstallFolderAccess()) {
   app.exit(1);
   // 같은 사용자 설정 경로를 두 프로세스가 동시에 갱신하지 않습니다.
 } else if (app.requestSingleInstanceLock()) {
   app.on('second-instance', (): void => {
-    const existing = BrowserWindow.getAllWindows()[0];
+    // 원본을 그리는 숨은 창은 별도 세션을 쓰므로 앱 화면만 고릅니다.
+    const existing = BrowserWindow.getAllWindows().find(
+      (window: BrowserWindow): boolean =>
+        window.webContents.session === session.defaultSession,
+    );
     if (existing) showAppWindow(existing);
   });
   void recordRunningInstance(instancePath, app.getVersion());

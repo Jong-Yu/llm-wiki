@@ -76,7 +76,6 @@ async function execute(t, args, options = {}) {
   const trace = {
     staging: [],
     removed: [],
-    formats: [],
     prepare: [],
     builds: [],
     childSignals: [],
@@ -122,16 +121,6 @@ async function execute(t, args, options = {}) {
       throw new Error('process.exit would skip cleanup');
     },
   });
-
-  /** 7-Zip 기능 확인만 동기로 실행하고 긴 Python 준비에는 사용하지 못하게 합니다. */
-  function spawnSync(command, commandArgs) {
-    assert.deepEqual(Array.from(commandArgs), ['i']);
-    trace.formats.push(command);
-    return {
-      status: options.noNsis ? 1 : 0,
-      stdout: options.noNsis ? '' : '7-Zip formats: Nsis',
-    };
-  }
 
   /** 실제 파일을 만들고 자식 close 전에는 정리가 시작되지 않는지 검증합니다. */
   function spawn(command, commandArgs, spawnOptions) {
@@ -238,7 +227,7 @@ async function execute(t, args, options = {}) {
   });
   const modules = {
     './release-workspace.mjs': releaseWorkspace,
-    'node:child_process': { spawn, spawnSync },
+    'node:child_process': { spawn },
     'node:fs/promises': {
       access,
       lstat,
@@ -283,9 +272,6 @@ async function execute(t, args, options = {}) {
         current: () => NativePlatform.fromString(options.platform ?? 'darwin'),
       },
       Arch: NativeArch,
-    },
-    'app-builder-lib/out/toolsets/7zip.js': {
-      getPath7za: async () => join(root, 'tools/7za'),
     },
   };
   const module = new vm.SourceTextModule(source, {
@@ -463,14 +449,6 @@ for (const options of [{ prepareFails: true }, { prepareError: true }]) {
     assert.equal(result.trace.builds.length, 0);
   });
 }
-
-await test('unsupported 7-Zip cleans newly owned staging', async (t) => {
-  const result = await execute(t, ['--win'], { noNsis: true });
-  assert.match(result.error.message, /NSIS-capable 7-Zip required/);
-  assertStagingRemoved(result);
-  assert.equal(result.trace.prepare.length, 0);
-  assert.equal(result.trace.builds.length, 0);
-});
 
 await test('work path canonicalization failure creates no staging', async (t) => {
   const result = await execute(t, ['--win'], { realpathFails: true });

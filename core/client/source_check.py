@@ -53,7 +53,8 @@ async def check_source(*, path, format, filename, ocr="auto", ocr_language="eng"
             raise AnalysisClientError(conversion["worker_failure"]["code"])
         if conversion["state"] not in {"complete", "partial"}:
             # 한 글자도 읽지 못한 파일에는 값이 없다고 말할 수 없다.
-            raise AnalysisClientError("source_unreadable")
+            legacy = any("legacy_ppt_requires_libreoffice_or_pptx" in item for item in conversion["unread_ranges"])
+            raise AnalysisClientError("legacy_ppt_unsupported" if legacy else "source_unreadable")
         if any(WARNING in item for item in conversion["warnings"]):
             (directory / MASKED).write_text(masked_document(conversion, filename), encoding="utf-8")
             keep = {MASKED}

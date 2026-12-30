@@ -216,9 +216,7 @@ export async function registerConnectionHandlers(
     ),
   );
   const workspace = new WorkspaceApiService(service);
-  const templateThumbnails = new TemplateThumbnailService({
-    workRoot: join(app.getPath('userData'), 'template-thumbnails'),
-  });
+  const templateThumbnails = new TemplateThumbnailService();
   registerTemplateHandlers(
     getWindow,
     rendererLocation,

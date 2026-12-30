@@ -41,6 +41,8 @@ export const sourceVisualPreviewResultSchema = z.discriminatedUnion('ok', [
       pageCount: z.number().int().min(1).max(100000),
       kind: z.enum(['office', 'image', 'pdf']),
       limited: z.boolean(),
+      /** 엑셀 화면이 속한 시트 이름입니다. */
+      label: z.string().optional(),
       dataUrl: z
         .string()
         .max(12 * 1024 * 1024)

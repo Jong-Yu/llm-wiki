@@ -1,4 +1,4 @@
-"""해시로 고정한 Windows Python·글자 인식 모델·Office와 개인 소스를 새 설치용 폴더에 조립한다."""
+"""해시로 고정한 Windows Python·글자 인식 모델과 개인 소스를 새 설치용 폴더에 조립한다."""
 
 import argparse
 from contextlib import contextmanager
@@ -12,7 +12,6 @@ import re
 import shutil
 import stat
 import struct
-import subprocess
 import sys
 import tempfile
 from urllib.parse import urlparse
@@ -204,23 +203,28 @@ def extract_zip(source, destination, *, wheel=False):
 
 OCR_MODELS = Path('python/share/llm-wiki-ocr')
 # onnxruntime은 Visual C++ 런타임을 쓰지만 embeddable Python에는 msvcp140.dll이 없다. 재배포 패키지를 설치하지 않은
-# PC에서도 열리도록 같은 묶음의 Office에 든 Microsoft 서명 DLL을 python.exe 옆에 둔다.
+# PC에서도 열리도록 PyPI의 msvc-runtime wheel에 든 Microsoft DLL 두 개만 python.exe 옆에 둔다.
 VC_RUNTIME = ('msvcp140.dll', 'msvcp140_1.dll')
 
 
-# 글자 읽기에 쓰지 않는데 큰 wheel 파일. 우리가 지정한 모델 두 개와 그림 처리만 필요하다.
+# 쓰지 않는데 큰 wheel 파일. 글자 읽기는 우리가 지정한 모델 두 개와 그림 처리만 필요하고,
+# pywin32의 편집기·도움말은 앱에서 쓰지 않는다.
 UNUSED_FILES = (
     'rapidocr/models/PP-OCRv6_det_small.onnx',
     'rapidocr/models/PP-OCRv6_rec_small.onnx',
     'rapidocr/models/ch_ppocr_mobile_v2.0_cls_mobile.onnx',
     'cv2/opencv_videoio_ffmpeg510_64.dll',
+    'PyWin32.chm',
 )
+UNUSED_FOLDERS = ('pythonwin',)
 
 
 def remove_unused(packages):
     """이름이 바뀌면 조용히 다시 커지지 않도록 없는 파일은 오류로 알린다."""
     for name in UNUSED_FILES:
         (packages / name).unlink()
+    for name in UNUSED_FOLDERS:
+        shutil.rmtree(packages / name)
 
 
 def install_ocr(lock, downloads, staging):
@@ -229,98 +233,15 @@ def install_ocr(lock, downloads, staging):
     models.mkdir(parents=True)
     for asset in lock['ocr']['models']:
         shutil.copyfile(downloads[asset['filename']], models / asset['filename'])
-    for name in VC_RUNTIME:
-        source, target = staging / 'office/program' / name, staging / 'python' / name
-        if target.exists():
-            continue
-        validate_pe(source)
-        shutil.copyfile(source, target)
-
-
-def extract_office(source, destination, seven_zip, temporary):
-    """공식 포터블의 Office 트리만 펼치며 설치 프로그램·시스템 설정을 실행하지 않는다."""
-    listing = subprocess.run([str(seven_zip), 'l', '-slt', '-ba', str(source)],
-                             check=True, capture_output=True, text=True).stdout
-    expected = {}
-    total = 0
-    for block in listing.split('\n\n'):
-        fields = dict(line.split(' = ', 1) for line in block.splitlines() if ' = ' in line)
-        name = fields.get('Path', '').replace('\\', '/')
-        if not name.startswith('App/libreoffice/'):
-            continue
-        relative = safe_relative(name)
-        if 'Symbolic Link' in fields or 'Hard Link' in fields:
-            raise ValueError('office_archive_link')
-        if fields.get('Folder') == '+':
-            continue
-        key = relative.as_posix().casefold()
-        if key in expected:
-            raise ValueError('duplicate_office_archive_path')
-        # NSIS의 일부 생성 문자열 파일은 목록에 크기가 없다. 추출 뒤 실제 크기로 제한한다.
-        size = int(fields['Size']) if fields.get('Size') else None
-        if size is not None and size < 0:
-            raise ValueError('invalid_office_archive_size')
-        total += size or 0
-        expected[key] = (relative, size)
-    if not expected or len(expected) > 50000 or total > 2 * 1024 ** 3:
-        raise ValueError('unexpected_office_archive')
-    subprocess.run([str(seven_zip), 'x', '-y', '-bd', str(source),
-                    'App/libreoffice/*', '-o' + str(temporary)],
-                   check=True, capture_output=True)
-    root = temporary / 'App/libreoffice'
-    files = {}
-    for path in temporary.rglob('*'):
-        if path.is_symlink():
-            raise ValueError('office_archive_link')
-        if path.is_dir():
-            continue
-        normal_file(path)
-        relative = path.relative_to(temporary)
-        files[relative.as_posix().casefold()] = path
-    if set(files) != set(expected):
-        raise ValueError('unexpected_office_layout')
-    if sum(path.stat().st_size for path in files.values()) > 2 * 1024 ** 3:
-        raise ValueError('unexpected_office_archive')
-    for key, (_, size) in expected.items():
-        if size is not None and files[key].stat().st_size != size:
-            raise ValueError('office_file_size_mismatch')
-    # 실행에 필요한 전체 필터/공유 자료와 원배포의 라이선스를 함께 보존한다.
-    for name in ('program/soffice.exe', 'program/soffice.bin', 'program/mergedlo.dll',
-                 'program/sal3.dll', 'program/vcruntime140.dll', 'program/vcruntime140_1.dll',
-                 'program/msvcp140.dll'):
-        validate_pe(root / name)
-    for name in ('program/bootstrap.ini', 'program/fundamental.ini',
-                 'program/version.ini', 'share/registry/main.xcd', 'license.txt',
-                 'LICENSE.html', 'NOTICE', 'CREDITS.fodt'):
-        normal_file(root / name)
-    prune_office_languages(root)
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError('office_output_exists')
-    root.rename(destination)
-
-
-# 문서 변환은 화면 없이 실행하며 맞춤법 검사·메뉴 번역을 쓰지 않는다. 사용하는 영어·한국어만 남겨
-# 다국어판의 사전(약 167MB)과 메뉴 번역(약 36MB)을 줄인다. 영어 기본 메뉴는 프로그램에 내장돼 있다.
-OFFICE_DICTIONARIES = {'dict-en', 'dict-ko'}
-OFFICE_UI_LANGUAGES = {'en_GB', 'ko'}
-
-
-def prune_office_languages(root):
-    """추출·검증을 마친 Office 트리에서 영어·한국어 외의 사전과 메뉴 번역 폴더만 지운다."""
-    extensions = root / 'share/extensions'
-    resources = root / 'program/resource'
-    removed = []
-    if extensions.is_dir():
-        removed.extend(path for path in extensions.iterdir()
-                       if path.is_dir() and path.name.startswith('dict-') and path.name not in OFFICE_DICTIONARIES)
-    if resources.is_dir():
-        removed.extend(path for path in resources.iterdir()
-                       if path.is_dir() and path.name not in OFFICE_UI_LANGUAGES)
-    for path in removed:
-        if path.is_symlink():
-            raise ValueError('office_archive_link')
-        shutil.rmtree(path)
-    return sorted(path.relative_to(root).as_posix() for path in removed)
+    runtime = lock['cpp_runtime']
+    with zipfile.ZipFile(downloads[runtime['filename']]) as archive:
+        for name in VC_RUNTIME:
+            target = staging / 'python' / name
+            if target.exists():
+                continue
+            with archive.open(f"msvc_runtime-{runtime['version']}.data/data/{name}") as source, target.open('xb') as output:
+                shutil.copyfileobj(source, output)
+            validate_pe(target)
 
 
 def validate_pe(path):
@@ -349,11 +270,9 @@ def validate_lock(lock, project):
         raise ValueError('requirements_lock_changed')
     if not re.fullmatch(r'3\.13\.\d+', lock['python']['version']):
         raise ValueError('unsupported_embedded_python')
-    office = lock.get('office', {})
-    if (office.get('format') != 'libreoffice-portable-nsis'
-            or not re.fullmatch(r'\d+\.\d+\.\d+', office.get('version', ''))
-            or urlparse(office.get('source_url', '')).scheme != 'https'):
-        raise ValueError('invalid_office_lock')
+    runtime = lock.get('cpp_runtime', {})
+    if runtime.get('filename') != f"msvc_runtime-{runtime.get('version')}-cp313-cp313-win_amd64.whl":
+        raise ValueError('invalid_cpp_runtime_lock')
     models = {asset['filename']: asset['sha256'] for asset in lock['ocr']['models']}
     if models != ocr_models(project):
         raise ValueError('ocr_models_changed')
@@ -420,7 +339,7 @@ def verify(lock_path, output, *, project=PROJECT):
             'windows_execution_verified': False}
 
 
-def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
+def prepare(lock_path, cache, output, *, project=PROJECT):
     """모든 조립·검증이 끝난 새 폴더만 공개하고 기존 출력은 보존한다."""
     if output.exists() or output.is_symlink():
         raise FileExistsError('runtime_output_exists_choose_new_directory')
@@ -428,7 +347,7 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
     lock = json.loads(lock_path.read_text())
     validate_lock(lock, project)
     sources = source_files(project)
-    assets = [lock['python'], lock['office'], *lock['ocr']['models'], *lock['wheels']]
+    assets = [lock['python'], lock['cpp_runtime'], *lock['ocr']['models'], *lock['wheels']]
     downloads = {asset['filename']: fetch(asset, cache) for asset in assets}
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.windows-runtime-', dir=output.parent) as scratch:
@@ -445,8 +364,6 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
         remove_unused(python / 'Lib/site-packages')
         # site가 pywin32.pth의 DLL 경로 초기화를 수행한다. 사용자 pip/PYTHONPATH는 쓰지 않는다.
         (python / 'python313._pth').write_text('python313.zip\n.\nLib/site-packages\n..\nimport site\n')
-        extract_office(downloads[lock['office']['filename']], staging / 'office', seven_zip,
-                       Path(scratch) / 'office-archive')
         install_ocr(lock, downloads, staging)
         for path in ('python/python.exe', 'python/python313.dll',
                      'python/Lib/site-packages/onnxruntime/capi/onnxruntime.dll'):
@@ -461,12 +378,9 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
                   f"CPython {lock['python']['version']}: python/LICENSE.txt\n"
                   f"{lock['ocr']['version']} text models (PaddleOCR, converted by RapidOCR), Apache License 2.0: "
                   f"{OCR_MODELS.as_posix()}\n"
-                  "Microsoft Visual C++ runtime for OCR: python/msvcp140*.dll\n"
-                  f"LibreOffice {lock['office']['version']}: office/license.txt, office/LICENSE.html, office/NOTICE\n"
-                  f"LibreOffice unmodified source: {lock['office']['source_url']}\n"
-                  f"LibreOffice portable distribution: {lock['office']['url']}\n"
+                  f"Microsoft Visual C++ runtime {lock['cpp_runtime']['version']} for OCR: python/msvcp140*.dll\n"
                   'Python package licenses: python/Lib/site-packages/*.dist-info/\n\n'
-                  'This application-private runtime does not install Office or modify the system Python or PATH.\n'
+                  'This application-private runtime does not modify the system Python or PATH.\n'
                   'No account credentials, user documents, history or server are included.\n'
                   'Install Codex CLI or Claude Code separately and sign in with your own account.\n'
                   'Configure the server address and authentication in the application.\n'
@@ -474,8 +388,6 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
         (staging / 'THIRD_PARTY_NOTICES.txt').write_text(notice, encoding='utf-8')
         manifest = {'schema_version': 1, 'platform': 'win32', 'arch': 'x64',
                     'python_version': lock['python']['version'], 'ocr_version': lock['ocr']['version'],
-                    'office_version': lock['office']['version'],
-                    'office_source_url': lock['office']['source_url'],
                     'requirements_sha256': lock['requirements_sha256'],
                     'lock_sha256': sha256(lock_path), 'ai_cli_bundled': False,
                     'windows_execution_verified': False,
@@ -491,7 +403,6 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
         staging.rename(output)
     return {'output': str(output), 'file_count': len(manifest['files']),
             'python': lock['python']['version'], 'ocr': lock['ocr']['version'],
-            'office': lock['office']['version'],
             'windows_execution_verified': False}
 
 
@@ -500,16 +411,12 @@ def main(argv=None):
     parser.add_argument('--lock', type=Path, default=APP / 'config/windows-runtime.lock.json')
     parser.add_argument('--cache-dir', type=Path, default=APP / 'release/windows-runtime-cache')
     parser.add_argument('--output-dir', type=Path, default=APP / 'release/windows-runtime/personal-runtime')
-    parser.add_argument('--seven-zip', type=Path, help='7zz executable supporting NSIS extraction')
     parser.add_argument('--verify-only', action='store_true', help='Check existing payload against current source and lock')
     args = parser.parse_args(argv)
     if args.verify_only:
         result = verify(args.lock.absolute(), args.output_dir.absolute())
     else:
-        if args.seven_zip is None:
-            parser.error('--seven-zip is required when preparing a new bundle')
-        result = prepare(args.lock.absolute(), args.cache_dir.absolute(), args.output_dir.absolute(),
-                         args.seven_zip.absolute())
+        result = prepare(args.lock.absolute(), args.cache_dir.absolute(), args.output_dir.absolute())
     print(json.dumps(result))
 
 

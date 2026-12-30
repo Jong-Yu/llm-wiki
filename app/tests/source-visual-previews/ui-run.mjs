@@ -70,26 +70,26 @@ try {
   assert.ok((await original.boundingBox()).x < (await editor.boundingBox()).x);
   await editor.fill('편집 내용 보존');
   await expect(
-    original.getByRole('spinbutton', { name: '원본 인쇄 페이지 번호' }),
+    original.getByRole('spinbutton', { name: '원본 화면 번호' }),
   ).toHaveValue('1');
   assert.equal(await original.getByRole('button').count(), 3);
   checks += 1;
   const before = await editor.boundingBox();
-  await original.getByRole('button', { name: '다음 인쇄 페이지' }).click();
+  await original.getByRole('button', { name: '다음 화면' }).click();
   await expect(original.getByRole('img')).toHaveCount(0);
   await expect(editor).toHaveValue('편집 내용 보존');
   await expect(
-    original.getByRole('img', { name: '등록한 원본의 인쇄 페이지 2' }),
+    original.getByRole('img', { name: '등록한 원본의 화면 2' }),
   ).toBeVisible();
   assert.deepEqual(await editor.boundingBox(), before);
   checks += 1;
-  const viewport = original.getByLabel('원본 인쇄 페이지 2 보기');
+  const viewport = original.getByLabel('원본 화면 2 보기');
   const viewportBox = await viewport.boundingBox();
   await page.evaluate(() => window.__sourcePreviewFixture.setFail(true));
-  await original.getByRole('button', { name: '다음 인쇄 페이지' }).click();
-  await expect(original.getByRole('alert')).toContainText('LibreOffice');
+  await original.getByRole('button', { name: '다음 화면' }).click();
+  await expect(original.getByRole('alert')).toContainText('원본 파일을 열어');
   assert.deepEqual(
-    await original.getByLabel('원본 인쇄 페이지 3 보기').boundingBox(),
+    await original.getByLabel('원본 화면 3 보기').boundingBox(),
     viewportBox,
   );
   assert.deepEqual(await editor.boundingBox(), before);

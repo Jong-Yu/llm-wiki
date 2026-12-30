@@ -53,9 +53,9 @@ bridge.sourceVisualPreviews = {
       return {
         ok: false,
         error: {
-          code: 'office_preview_unavailable',
+          code: 'office_preview_failed',
           message:
-            '이 PC에 LibreOffice가 없어 Office 원본을 표시할 수 없습니다. 원본 파일을 열어 확인해 주세요.',
+            '원본을 화면으로 표시하지 못했습니다. 원본 파일을 열어 확인해 주세요.',
         },
       };
     const canvas = document.createElement('canvas');

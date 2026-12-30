@@ -141,12 +141,12 @@ echo '{"diagnostics":{"ocr":{"ready":true,"status":"ready"}}}'
   );
   assert.equal(pdf?.status, 'ok');
   assert.match(pdf?.detail ?? '', /pypdf 6.1.0 · pypdfium2 4.0/u);
-  assert.equal(office?.status, 'missing');
+  assert.equal(office?.status, 'ok');
   assert.equal(office?.optional, true);
-  assert.match(office?.detail ?? '', /미리보기용 LibreOffice 없음/u);
+  assert.doesNotMatch(office?.detail ?? '', /LibreOffice/u);
   assert.equal(converters.at(-1)?.status, 'ok');
   process.stdout.write(
-    'PASS converter versions and optional Office preview separate from OCR and AI\n',
+    'PASS converter versions and optional Office preview independent of LibreOffice, OCR and AI\n',
   );
 
   await writeFile(`${bundle.python}.mode`, 'failed-ocr');

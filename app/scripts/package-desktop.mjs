@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   access,
   lstat,
@@ -18,7 +18,6 @@ import {
   Platform,
   Arch,
 } from 'app-builder-lib';
-import { getPath7za } from 'app-builder-lib/out/toolsets/7zip.js';
 import { lockPackageOutput } from './release-workspace.mjs';
 
 const appRoot = resolve(import.meta.dirname, '..');
@@ -173,7 +172,7 @@ const onSigterm = () => interrupt('SIGTERM');
 process.on('SIGINT', onSigint);
 process.on('SIGTERM', onSigterm);
 
-/** Python·하위 7-Zip의 처리를 기다리는 동안에도 중단 요청을 받을 수 있게 합니다. */
+/** Python의 처리를 기다리는 동안에도 중단 요청을 받을 수 있게 합니다. */
 async function prepareRuntime(python, args) {
   checkInterrupted();
   const child = spawn(python, args, {
@@ -225,30 +224,6 @@ try {
     staging = await mkdtemp(join(temporaryRoot, 'llm-wiki-windows-runtime-'));
     checkInterrupted();
     const runtime = join(staging, 'personal-runtime');
-    const sevenZipBase = await getPath7za();
-    checkInterrupted();
-    const candidates = process.env.WIKI_BUILD_7ZIP
-      ? [process.env.WIKI_BUILD_7ZIP]
-      : [
-          join(
-            dirname(sevenZipBase),
-            process.platform === 'win32' ? '7zz.exe' : '7zz',
-          ),
-          join(
-            dirname(sevenZipBase),
-            process.platform === 'win32' ? '7z.exe' : '7z',
-          ),
-          sevenZipBase,
-        ];
-    const sevenZip = candidates.find((candidate) => {
-      const formats = spawnSync(candidate, ['i'], {
-        encoding: 'utf8',
-        windowsHide: true,
-      });
-      return formats.status === 0 && /\bNsis\b/i.test(formats.stdout);
-    });
-    if (!sevenZip)
-      throw new Error('NSIS-capable 7-Zip required; set WIKI_BUILD_7ZIP');
     let python = process.env.WIKI_BUILD_PYTHON;
     let pythonArguments = [];
     if (!python) {
@@ -273,8 +248,6 @@ try {
       runtime,
       '--cache-dir',
       cache,
-      '--seven-zip',
-      sevenZip,
     ]);
     // 실행 파일과 Python 모듈은 asar 바깥에 배치합니다.
     config.win.extraResources = [{ from: runtime, to: 'personal-runtime' }];

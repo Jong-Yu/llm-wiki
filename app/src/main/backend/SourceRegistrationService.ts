@@ -516,6 +516,11 @@ export class SourceRegistrationService {
           'source_check_failed',
           '파일을 읽는 데 시간이 너무 오래 걸려 비밀번호나 주민등록번호가 들어 있는지 끝까지 확인하지 못했습니다. 서버에 올리지 않았습니다. 파일을 나눠 올려 주세요.',
         );
+      if (code === 'legacy_ppt_unsupported')
+        return apiFailure(
+          'source_check_failed',
+          '옛날 형식(.ppt)은 이 PC에서 읽을 수 없어 서버에 올리지 않았습니다. PowerPoint에서 PPTX로 저장한 뒤 그 파일을 올려 주세요.',
+        );
       return apiFailure(
         'source_check_failed',
         code === 'source_unreadable'

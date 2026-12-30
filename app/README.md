@@ -67,11 +67,11 @@ Wiki 상세는 본문·원본·이력·AI 작업 탭을 주소에 반영합니�
 
 등록 원본은 별도 상세 페이지에서 판본별 미리보기·내려받기와 파생 Wiki·작업 링크를 제공합니다. 실제 파일 API에서 선택한 판본의 크기·SHA-256을 확인합니다. 지원 형식은 MD/TXT/PDF/XLSX/DOCX/PPTX/PPT와 PNG/JPG/JPEG/GIF/WebP/BMP/TIF/TIFF이며 최대20MiB입니다. Markdown은 서식으로, 텍스트와1MiB 초과 Markdown은 원문 텍스트로 표시합니다. 바이너리 원본은 원본 파일과 변환 보고를 분리해 열람합니다. 없는 과거 판본을 최신 판본으로 대신 열지 않습니다. 원본 조회는 분석을 시작하지 않습니다.
 
-등록 내용 확인 화면은 PDF·이미지와 DOCX/XLSX/PPTX 원본을 편집 내용 옆에 표시합니다. 0.6.6부터 Windows 배포본은 원본 렌더러를 포함하므로 Office 미리보기용 LibreOffice를 따로 설치하지 않아도 됩니다. 외부 실행 환경을 사용하는 macOS/Linux에서는 기존 LibreOffice를 사용합니다. 표시용 사본의 외부 연결·실행 개체를 제거하므로 원본 앱과 글꼴·배치가 다를 수 있고, XLSX는 인쇄 페이지 기준입니다. 구형 PPT는 필요한 격리를 지원하지 않는 환경에서 원본 열기 또는 PPTX로 저장한 파일을 사용합니다. 렌더는 PC에서 수행하며 원본 파일은 변경하지 않습니다.
+등록 내용 확인 화면은 PDF·이미지와 DOCX/XLSX/PPTX 원본을 편집 내용 옆에 표시합니다. Word·Excel·PPTX는 앱에 든 보기 전용 도구(`@silurus/ooxml`)가 네트워크를 막은 숨은 창에서 직접 그리므로 LibreOffice가 필요 없습니다([D-240](../docs/domains/platform/DECISIONS.md#d-240--앱의-office-그리기를-보기-전용-도구로-바꾸기-2026-12-29)). Office와 글꼴·줄바꿈이 조금 다를 수 있고, XLSX는 시트를 화면 크기로 나눠 보여 줍니다. PC에 없는 한글 고딕 글꼴은 Pretendard로 대신합니다. 구형 PPT는 격리를 지원하는 Mac에 LibreOffice가 있을 때만 표시하며, 그 밖에는 PPTX로 저장한 파일을 사용합니다. 렌더는 PC에서 수행하며 원본 파일은 변경하지 않습니다.
 
 문서 목록 각 행의 **삭제** 아이콘은 확인 후 해당 원본 또는 Wiki만 휴지통으로 옮깁니다. 사이드바 하단 **휴지통**에서 별도 화면을 열어 **복원**할 수 있습니다. 원본 삭제는 파생 Wiki를 함께 삭제하지 않습니다. Wiki 삭제는 새 검색·질문 근거에서 제외하지만 기존 이력과 과거 답변은 보존합니다. 다른 사용자의 수정과 충돌하면 목록을 새로 고쳐 대상을 다시 선택합니다.
 
-PPTX는 슬라이드 텍스트·표 셀·발표자 노트를 개인 PC에서 읽으며 그림·차트 등 미독 구간을 표시합니다. 구형 PPT의 본문 변환은 Windows 배포본의 렌더러 또는 외부 실행 환경에 설치한 LibreOffice를 사용합니다. 외부 환경에 없으면 PowerPoint에서 PPTX로 저장해 등록할 수 있습니다. 0.4.0의 변환 제한은 전체 30분과 중간 결과가 바뀌지 않는 2분을 각각 적용합니다. 제한/실패가 발생해도 이미 보존한 부분 결과는 유지하며 전체 완료로 표시하지 않습니다. 이 변경의 설치·배포 여부는 도메인 HISTORY를 따릅니다.
+PPTX는 슬라이드 텍스트·표 셀·발표자 노트를 개인 PC에서 읽으며 그림·차트 등 미독 구간을 표시합니다. 구형 PPT의 본문 변환은 이 PC에 설치한 LibreOffice를 사용합니다. 없으면 PowerPoint에서 PPTX로 저장해 등록하도록 안내합니다. 0.4.0의 변환 제한은 전체 30분과 중간 결과가 바뀌지 않는 2분을 각각 적용합니다. 제한/실패가 발생해도 이미 보존한 부분 결과는 유지하며 전체 완료로 표시하지 않습니다. 이 변경의 설치·배포 여부는 도메인 HISTORY를 따릅니다.
 
 ## 검토함
 
@@ -123,6 +123,8 @@ WIKI_A11Y=1 WIKI_A11Y_REPORT_DIR=/private/tmp/wiki-a11y-check/document \
 보고서 경로는 `/private/tmp/wiki-a11y-`로 시작하는 검사 전용 폴더를 사용합니다. 화면별 JSON과 간격·확대 캡처를 남기며, 위반·페이지 가로 넘침·숨은 요소의 초점이 있으면 실패합니다. `incomplete`와 `clippedControls`는 수동 검토 후보이므로 0건의 자동 위반을 전체 적합성으로 간주하지 않습니다. 실제 키보드 순서·초점 가시성·축소된 패널의 행동 접근과 화면 읽기 프로그램 발표를 따로 확인해야 합니다. 초기 진단에서만 `WIKI_A11Y_REPORT_ONLY=1`로 실패를 모아 볼 수 있으며 완료 검증에서는 이 옵션을 제외합니다. [검수 범위와 결과](../docs/domains/ui/HISTORY.md#2026-10-2811-03--문서-편집검토와-앱의-기본-화면)를 참고합니다.
 
 다중 실행·개별 중단·연결 변경·창 숨김/종료는 `node tests/session-runtime/run.mjs`, 헤더 한도·대조 결과·이동은 `node tests/session-continuity/run.mjs`, 대조 재실행의 실제 HTTP/프로세스·판본 충돌·저장 응답 유실 복구는 `node tests/knowledge-comparisons/run.mjs`로 확인합니다. 임시 자료와 모의 AI 실행기를 사용합니다. 실제 Codex 계정 한도 읽기는 `node tests/session-runtime/run.mjs --live-usage`로 별도 확인하며 모델 호출과 구별합니다.
+
+Word·Excel·PPT 그리기는 `node tests/office-viewer/run.mjs`로 확인합니다. 합성 문서로 숨긴 슬라이드, 시트 나누기, 바깥 주소 차단을 봅니다. `WIKI_OFFICE_OUTPUT=<폴더>`와 파일 경로를 주면 그 파일의 모든 쪽을 PNG로 남깁니다.
 
 화면 전수 캡처는 제품 빌드 후 `node tests/screen-catalog/capture.mjs <출력 폴더> [ID 접두어...]`로 실행합니다. 새 임시 서버에 합성 문서·관계·검토·시험 계정을 만들고 실제 Electron 앱으로 화면·상태별 PNG와 `manifest.json`을 남깁니다. 로딩·오류 같은 상태는 앱 내부 응답만 바꿔 만들며 목록에 `altered`로 표시합니다. 채팅 E2E의 가짜 AI 복사본(등록 템플릿 항목별 작성 응답만 덧붙임)을 써서 실제 모델을 호출하지 않으며 전체 실행에 약 25분이 걸립니다. 실패한 장면은 그 순간 화면을 `<ID>.fail.png`로, 가짜 AI 호출 기록을 `fake-ai/`로 남깁니다. 실제 흐름으로 만들기 어려운 상태는 `node tests/screen-catalog/harness.mjs <출력 폴더> [ID 접두어...]`가 기존 시험의 임시 데이터 장치로 띄워 같은 형식으로 남깁니다(시스템 Chrome 필요). 두 장치 모두 `CATALOG_ELEMENTS=1`을 붙이면 장면마다 화면에 보이는 단추·입력칸·배지·안내 상자 등의 계산된 모양과 위치를 `<ID>.elements.json`으로 함께 남깁니다(확대 장면 제외). 디자인 요소가 몇 가지 모양으로 그려지는지 셀 때 씁니다.
 
@@ -215,7 +217,7 @@ npm run package:portable      # 현재 OS의 포터블 ZIP
 
 Windows는 **설치 EXE 하나만 옮깁니다.** 설치 후 서버 주소·인증 정보를 설정하고 사용할 AI CLI를 직접 설치·로그인합니다. 개인 실행기 ZIP이나 시스템 Python·OCR 설치는 필요하지 않습니다. `resources/personal-runtime`에 앱 전용 Python 3.13.17, 고정 패키지 59개, PaddleOCR(PP-OCRv5) 모델 2개를 둡니다. 기존에 저장한 외부 실행 경로가 있으면 그 설정을 유지합니다. 단, 저장된 경로가 다른 앱 사본(이전 포터블 등)에 들어 있던 실행기이면 이 앱의 실행기로 바꿔 저장합니다([D-144](../docs/domains/platform/DECISIONS.md#d-144--이전-앱-사본의-실행기-경로를-현재-앱-실행기로-바꾸기-2026-11-22)).
 
-`scripts/package-desktop.mjs`는 Windows 빌드마다 새 임시 폴더에서 실행기를 준비하고 asar 밖의 리소스로 포함합니다. `config/windows-runtime.lock.json`의 HTTPS URL·SHA256과 현재 `requirements.lock`을 대조하며 원문·위키·토큰·개인 설정을 포함하지 않습니다. Python·글자 인식 모델·LibreOffice·wheel의 라이선스와 LibreOffice 원본 소스 배포 주소를 보존합니다. 최초 빌드는 해당 배포 서버에 접근해야 합니다. 일반 패키징의 재사용 캐시는 프로젝트 `.local/build-cache/windows-runtime/`에 보관하며, 릴리스 명령은 별도 임시 캐시를 사용한 뒤 정리합니다. 빌드용 Python은 프로젝트 `.venv`, 시스템 Python 순서로 찾고 `WIKI_BUILD_PYTHON`으로 실행 파일을 지정할 수 있습니다. NSIS 추출을 지원하는 7-Zip은 electron-builder 도구를 사용하며 필요한 경우 `WIKI_BUILD_7ZIP`으로 지정합니다. 대상 PC에서 pip나 별도 설치 프로그램을 실행하지 않습니다. Python 배포 방식은 [공식 embeddable 안내](https://docs.python.org/3/using/windows.html#the-embeddable-package)를 따릅니다.
+`scripts/package-desktop.mjs`는 Windows 빌드마다 새 임시 폴더에서 실행기를 준비하고 asar 밖의 리소스로 포함합니다. `config/windows-runtime.lock.json`의 HTTPS URL·SHA256과 현재 `requirements.lock`을 대조하며 원문·위키·토큰·개인 설정을 포함하지 않습니다. Python·글자 인식 모델·wheel의 라이선스를 보존합니다. 최초 빌드는 해당 배포 서버에 접근해야 합니다. 일반 패키징의 재사용 캐시는 프로젝트 `.local/build-cache/windows-runtime/`에 보관하며, 릴리스 명령은 별도 임시 캐시를 사용한 뒤 정리합니다. 빌드용 Python은 프로젝트 `.venv`, 시스템 Python 순서로 찾고 `WIKI_BUILD_PYTHON`으로 실행 파일을 지정할 수 있습니다. NSIS 추출을 지원하는 7-Zip은 electron-builder 도구를 사용하며 필요한 경우 `WIKI_BUILD_7ZIP`으로 지정합니다. 대상 PC에서 pip나 별도 설치 프로그램을 실행하지 않습니다. Python 배포 방식은 [공식 embeddable 안내](https://docs.python.org/3/using/windows.html#the-embeddable-package)를 따릅니다.
 
 현재 `llm-wiki-personal-runtime-0.1.1.zip`은 core/tools Python 소스, 규약 조립에 필요한 의미 지침 한 파일과 고정 requirements를 포함합니다. 압축을 풀고 `python3 -m tools.setup_runtime --role personal`을 실행한 뒤 앱에서 폴더와 `.venv` Python을 선택합니다. Windows는 `py -3.12 -m tools.setup_runtime --role personal`을 사용합니다. 원문·위키·히스토리·토큰·개인 설정·테스트·`.venv`는 포함하지 않습니다. 이 ZIP은 Python/OCR/계정의 설치 완료를 뜻하지 않습니다.
 

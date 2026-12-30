@@ -149,7 +149,7 @@ function conversionChecks(value: unknown): RuntimeCheck[] {
       : 'not_run';
   }
   const office = status(['python-docx', 'openpyxl']);
-  const preview = result.data.libreoffice_available;
+  const legacy = result.data.libreoffice_available;
   return [
     {
       name: 'PDF 변환',
@@ -159,21 +159,12 @@ function conversionChecks(value: unknown): RuntimeCheck[] {
     },
     {
       name: '오피스 변환',
-      status:
-        preview === false
-          ? 'missing'
-          : office === 'ok' && preview == null
-            ? 'not_run'
-            : office,
+      status: office,
       optional: true,
       detail: [
         label('python-docx', 'Word'),
         label('openpyxl', 'Excel'),
-        preview == null
-          ? '미리보기 미확인'
-          : preview
-            ? 'LibreOffice 확인'
-            : '미리보기용 LibreOffice 없음',
+        ...(legacy === true ? ['구형 PPT용 LibreOffice 확인'] : []),
       ].join(' · '),
     },
   ];

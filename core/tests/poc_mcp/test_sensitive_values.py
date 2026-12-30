@@ -229,6 +229,19 @@ class SourceCheckTests(ServerFixture):
             self.check(path, cancel_file=cancel)
         self.assertEqual(list(self.work.iterdir()), [])
 
+    def test_a_legacy_ppt_without_libreoffice_has_its_own_reason(self):
+        import asyncio
+        from unittest.mock import patch
+        path = self.work / "original.ppt"
+        path.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1fixture")
+        async def converted(*_args, **_options):
+            return {"state": "failed", "units": [], "warnings": [],
+                    "unread_ranges": ["whole source: legacy_ppt_requires_libreoffice_or_pptx"]}, None, None
+        with patch("core.client.source_check.convert_original", converted), self.assertRaises(AnalysisClientError) as caught:
+            asyncio.run(check_source(path=path, format="ppt", filename="옛날.ppt", ocr="never"))
+        self.assertEqual(caught.exception.code, "legacy_ppt_unsupported")
+        self.assertEqual(list(self.work.iterdir()), [])
+
     def test_server_accepts_other_formats_only_after_the_check(self):
         content = self.file("본문").read_bytes()
         def send(**fields):

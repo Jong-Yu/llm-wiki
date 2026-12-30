@@ -1,4 +1,4 @@
-"""Office가 없는 Windows용 묶음의 실제 파일 경계와 실패 보존을 검증한다."""
+"""Windows용 묶음의 실제 파일 경계와 실패 보존을 검증한다."""
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import struct
-import subprocess
 import tempfile
 from threading import Barrier
 import unittest
@@ -32,123 +31,6 @@ def pe():
     return bytes(data)
 
 
-class OfficeBundleTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
-        self.source = self.root / 'official.paf.exe'
-        self.output = self.root / 'office'
-        self.extracted = self.root / 'extracted'
-        self.files = {
-            'program/soffice.exe': pe(), 'program/soffice.bin': pe(),
-            'program/mergedlo.dll': pe(), 'program/sal3.dll': pe(),
-            'program/vcruntime140.dll': pe(), 'program/vcruntime140_1.dll': pe(),
-            'program/msvcp140.dll': pe(), 'program/bootstrap.ini': b'profile',
-            'program/fundamental.ini': b'filters', 'program/version.ini': b'26.2.4',
-            'share/registry/main.xcd': b'registry', 'license.txt': b'MPL 2.0',
-            'LICENSE.html': b'licenses', 'NOTICE': b'notices', 'CREDITS.fodt': b'credits',
-            'share/fonts/truetype/Carlito-Regular.ttf': b'font',
-        }
-        self.listing = self.make_listing()
-        self.extract_calls = []
-
-    def make_listing(self):
-        """설치기 외부 파일은 선택된 Office 트리와 구분한다."""
-        return '\n\n'.join(
-            f'Path = App/libreoffice/{name}\nSize = {len(data)}'
-            for name, data in self.files.items()
-        ) + '\n\nPath = LibreOfficePortable.exe\nSize = 100\n'
-
-    def command(self, arguments, **kwargs):
-        """목록과 추출을 분리하여 검사 전에 쓰기가 발생하지 않음을 확인한다."""
-        if arguments[1] == 'l':
-            return subprocess.CompletedProcess(arguments, 0, stdout=self.listing)
-        self.extract_calls.append(arguments)
-        self.assertIn('App/libreoffice/*', arguments)
-        for name, data in self.files.items():
-            target = self.extracted / 'App/libreoffice' / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-        return subprocess.CompletedProcess(arguments, 0, stdout=b'')
-
-    def extract(self):
-        with patch.object(runtime.subprocess, 'run', side_effect=self.command):
-            runtime.extract_office(self.source, self.output, '7zz', self.extracted)
-
-    def test_includes_runtime_filters_fonts_and_original_licenses_without_launcher(self):
-        self.extract()
-        self.assertEqual({p.relative_to(self.output).as_posix() for p in self.output.rglob('*')
-                          if p.is_file()}, set(self.files))
-        self.assertEqual((self.output / 'license.txt').read_bytes(), b'MPL 2.0')
-        self.assertFalse((self.output / 'LibreOfficePortable.exe').exists())
-
-    def test_keeps_only_english_and_korean_dictionaries_and_menu_translations(self):
-        self.files.update({
-            'share/extensions/dict-en/en_US.dic': b'en', 'share/extensions/dict-ko/ko-KR.dic': b'ko',
-            'share/extensions/dict-de/de_DE.dic': b'de', 'share/extensions/wiki-publisher/x.jar': b'jar',
-            'program/resource/ko/LC_MESSAGES/sw.mo': b'ko', 'program/resource/en_GB/LC_MESSAGES/sw.mo': b'gb',
-            'program/resource/ja/LC_MESSAGES/sw.mo': b'ja',
-        })
-        self.listing = self.make_listing()
-        self.extract()
-        kept = {p.relative_to(self.output).as_posix() for p in self.output.rglob('*') if p.is_file()}
-        removed = {'share/extensions/dict-de/de_DE.dic', 'program/resource/ja/LC_MESSAGES/sw.mo'}
-        self.assertEqual(kept, set(self.files) - removed)
-
-    def test_traversal_link_and_duplicate_are_rejected_before_extraction(self):
-        for extra in (
-            'Path = App/libreoffice/../../escape\nSize = 1',
-            'Path = App/libreoffice/link\nSize = 1\nSymbolic Link = other',
-            'Path = App/libreoffice/PROGRAM/soffice.exe\nSize = 70',
-        ):
-            with self.subTest(extra=extra):
-                self.listing = self.make_listing() + '\n\n' + extra
-                with self.assertRaises(ValueError):
-                    self.extract()
-                self.assertEqual(self.extract_calls, [])
-                self.assertFalse(self.output.exists())
-
-    def test_missing_license_does_not_publish_bundle(self):
-        del self.files['license.txt']
-        self.listing = self.make_listing()
-        with self.assertRaises(FileNotFoundError):
-            self.extract()
-        self.assertFalse(self.output.exists())
-
-    def test_wrong_cpu_does_not_publish_bundle(self):
-        self.files['program/soffice.exe'] = b'not a Windows executable'
-        self.listing = self.make_listing()
-        with self.assertRaisesRegex(ValueError, 'windows_executable_required'):
-            self.extract()
-        self.assertFalse(self.output.exists())
-
-    def test_missing_or_changed_extracted_file_is_rejected(self):
-        self.listing = self.make_listing()
-        self.files['program/soffice.exe'] = pe() + b'changed'
-        with self.assertRaisesRegex(ValueError, 'office_file_size_mismatch'):
-            self.extract()
-        self.assertFalse(self.output.exists())
-
-    def test_existing_output_is_preserved(self):
-        self.output.mkdir()
-        sentinel = self.output / 'existing'
-        sentinel.write_bytes(b'preserve')
-        with self.assertRaisesRegex(FileExistsError, 'office_output_exists'):
-            self.extract()
-        self.assertEqual(sentinel.read_bytes(), b'preserve')
-
-    def test_nsis_generated_file_with_unlisted_size_is_preserved(self):
-        self.files['extra_languages_removed.txt'] = b'Original portable distribution notice'
-        self.listing = self.make_listing().replace(
-            f"Path = App/libreoffice/extra_languages_removed.txt\nSize = {len(self.files['extra_languages_removed.txt'])}",
-            'Path = App/libreoffice/extra_languages_removed.txt\nSize = ',
-        )
-        self.extract()
-        self.assertEqual((self.output / 'extra_languages_removed.txt').read_bytes(),
-                         self.files['extra_languages_removed.txt'])
-
-
 class PictureReaderBundleTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -156,33 +38,37 @@ class PictureReaderBundleTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.staging = self.root / 'staging'
         (self.staging / 'python').mkdir(parents=True)
-        self.office = self.staging / 'office/program'
-        self.office.mkdir(parents=True)
-        for name in runtime.VC_RUNTIME:
-            (self.office / name).write_bytes(pe())
         model = self.root / 'download'
         model.write_bytes(b'model')
-        self.lock = {'ocr': {'models': [{'filename': 'korean.onnx'}]}}
-        self.downloads = {'korean.onnx': model}
+        self.lock = {'ocr': {'models': [{'filename': 'korean.onnx'}]},
+                     'cpp_runtime': {'filename': 'runtime.whl', 'version': '1.0.0'}}
+        self.downloads = {'korean.onnx': model, 'runtime.whl': self.root / 'runtime.whl'}
+        self.cpp_runtime()
+
+    def cpp_runtime(self, **contents):
+        """필요한 DLL 두 개와 쓰지 않는 파일이 함께 든 wheel 표본이다."""
+        with zipfile.ZipFile(self.root / 'runtime.whl', 'w') as archive:
+            for name in (*runtime.VC_RUNTIME, 'vcomp140.dll'):
+                archive.writestr(f'msvc_runtime-1.0.0.data/data/{name}', contents.get(name, pe()))
 
     def test_places_model_and_cpp_runtime_beside_bundled_python(self):
         runtime.install_ocr(self.lock, self.downloads, self.staging)
         self.assertEqual((self.staging / runtime.OCR_MODELS / 'korean.onnx').read_bytes(), b'model')
         for name in runtime.VC_RUNTIME:
             self.assertEqual((self.staging / 'python' / name).read_bytes(), pe())
+        self.assertFalse((self.staging / 'python/vcomp140.dll').exists())
 
     def test_keeps_dll_shipped_with_python_and_rejects_wrong_cpu(self):
         kept, wrong = runtime.VC_RUNTIME[:2]
         (self.staging / 'python' / kept).write_bytes(b'python')
-        (self.office / wrong).write_bytes(b'not a PE file')
-        with self.assertRaises(Exception):
+        self.cpp_runtime(**{wrong: b'not a PE file'})
+        with self.assertRaisesRegex(ValueError, 'windows_executable_required'):
             runtime.install_ocr(self.lock, self.downloads, self.staging)
         self.assertEqual((self.staging / 'python' / kept).read_bytes(), b'python')
-        self.assertFalse((self.staging / 'python' / wrong).exists())
 
     def test_removes_unused_package_files_and_reports_renamed_ones(self):
         packages = self.root / 'site-packages'
-        for name in (*runtime.UNUSED_FILES, 'cv2/cv2.pyd'):
+        for name in (*runtime.UNUSED_FILES, *(f'{folder}/used.pyd' for folder in runtime.UNUSED_FOLDERS), 'cv2/cv2.pyd'):
             (packages / name).parent.mkdir(parents=True, exist_ok=True)
             (packages / name).write_bytes(b'data')
         runtime.remove_unused(packages)
@@ -311,7 +197,7 @@ class RuntimePublicationTests(unittest.TestCase):
         lock = self.root / 'lock.json'
         lock.write_text(json.dumps({
             'python': {'filename': 'python.zip', 'version': '3.13.0'},
-            'office': {'filename': 'office.exe', 'version': '1.0.0', 'url': '', 'source_url': ''},
+            'cpp_runtime': {'filename': 'runtime.whl', 'version': '1.0.0'},
             'ocr': {'models': [], 'version': '1'}, 'requirements_sha256': '', 'wheels': [],
         }))
         output = self.root / 'runtime'
@@ -319,19 +205,22 @@ class RuntimePublicationTests(unittest.TestCase):
         with zipfile.ZipFile(bundle, 'w') as archive:
             for name in ('python.exe', 'python313.dll', *runtime.VC_RUNTIME):
                 archive.writestr(name, pe())
-            for name in (*runtime.UNUSED_FILES, 'onnxruntime/capi/onnxruntime.dll', 'pywin32.pth',
+            for name in (*runtime.UNUSED_FILES, 'pythonwin/win32ui.pyd', 'onnxruntime/capi/onnxruntime.dll', 'pywin32.pth',
                          'pywin32_system32/pywintypes313.dll', 'win32/win32api.pyd', 'win32/win32job.pyd'):
                 archive.writestr('Lib/site-packages/' + name, pe())
 
+        install = runtime.install_ocr
+
         def change_source(*args):
+            install(*args)
             self.source.write_bytes(b'new')
 
         with patch.object(runtime, 'validate_lock'), patch.object(runtime, 'fetch', return_value=bundle), \
-                patch.object(runtime, 'extract_office', side_effect=change_source):
+                patch.object(runtime, 'install_ocr', side_effect=change_source):
             with self.assertRaisesRegex(ValueError, 'runtime_sources_changed'):
-                runtime.prepare(lock, self.root, output, None, project=self.root)
+                runtime.prepare(lock, self.root, output, project=self.root)
             self.assertFalse(output.exists())
-            runtime.prepare(lock, self.root, output, None, project=self.root)
+            runtime.prepare(lock, self.root, output, project=self.root)
             self.assertTrue(runtime.verify(lock, output, project=self.root)['verified'])
             manifest = output / 'runtime-manifest.json'
             info = json.loads(manifest.read_text())

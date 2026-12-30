@@ -9,9 +9,15 @@ import type {
   AnalysisContext,
   ConnectionService,
 } from '../../src/main/backend/ConnectionService';
+import type {
+  OfficeDocument,
+  OfficePage,
+} from '../../src/main/backend/OfficeDocument';
+import type { OfficeFormat } from '@contracts/officeViewer.contract';
 import type { NotificationService } from '../../src/main/backend/NotificationService';
 import { notificationDetailResultSchema } from '@contracts/notifications.contract';
 import { parseSourceVersionsResult } from '@contracts/sources.contract';
+import type { SourceFormat } from '@contracts/documents.contract';
 import type { SourceDownloadRequest } from '@contracts/sources.contract';
 import { sourceVisualPreviewRequestSchema } from '@contracts/sourceVisualPreviews.contract';
 import type { SourceVisualPreviewRequest } from '@contracts/sourceVisualPreviews.contract';
@@ -79,6 +85,7 @@ const access = {
   viewpoint: null,
 };
 let allowed = true;
+let sourceFormat: SourceFormat = 'png';
 let registrationRevision = revision;
 let currentVersion = version;
 let scopeChanged: () => void = (): void => {};
@@ -125,8 +132,8 @@ const connection: Pick<
             sourceSha256: sha256,
             sizeBytes: bytes.length,
             kind: 'file',
-            format: 'png',
-            filename: 'fixture.png',
+            format: sourceFormat,
+            filename: `fixture.${sourceFormat}`,
             title: '격리 이미지',
             createdAt: '2026-11-25',
             actor: access,
@@ -186,9 +193,29 @@ const notifications: Pick<NotificationService, 'read'> = {
       },
     }),
 };
+// Office 원본은 숨은 창이 그리므로 여는 함수만 바꿔 열린 문서의 재사용과 정리를 봅니다.
+const office = { opened: [] as string[], closed: 0, fail: false };
 const service = new SourceVisualPreviewService(connection, notifications, {
   workRoot: root,
   runtime: { projectRoot, python },
+  openOffice: async (
+    format: OfficeFormat,
+    original: Uint8Array,
+  ): Promise<OfficeDocument> => {
+    if (office.fail) throw new Error('office_preview_failed');
+    assert.equal(Buffer.from(original).equals(bytes), true);
+    office.opened.push(format);
+    return {
+      pageCount: 2,
+      render: async (page: number): Promise<OfficePage> => ({
+        png: bytes,
+        label: `시트${page}`,
+      }),
+      close: (): void => {
+        office.closed += 1;
+      },
+    };
+  },
 });
 const request: SourceVisualPreviewRequest =
   sourceVisualPreviewRequestSchema.parse({
@@ -334,6 +361,30 @@ try {
   assert.equal((await latest).ok, true);
   assert.equal(downloads, beforeFlip);
   await service.release(direct.previewId);
+  assert.deepEqual(await readdir(root), []);
+  checks += 1;
+  // Word·Excel·PPT는 사본 파일 없이 한 번만 열고, 화면을 닫으면 연 문서도 닫습니다.
+  sourceFormat = 'xlsx';
+  const sheet = {
+    ...direct,
+    source: { ...direct.source, format: sourceFormat },
+  };
+  for (const page of [1, 2]) {
+    const shown = await service.read({ ...sheet, page });
+    assert.ok(shown.ok);
+    assert.equal(shown.data.kind, 'office');
+    assert.equal(shown.data.pageCount, 2);
+    assert.equal(shown.data.label, `시트${page}`);
+  }
+  assert.equal((await service.read({ ...sheet, page: 3 })).ok, false);
+  assert.deepEqual(office.opened, ['xlsx']);
+  assert.deepEqual(await readdir(root), []);
+  await service.release(sheet.previewId);
+  assert.equal(office.closed, office.opened.length);
+  office.fail = true;
+  const broken = await service.read(sheet);
+  assert.equal(broken.ok, false);
+  if (!broken.ok) assert.equal(broken.error.code, 'office_preview_failed');
   assert.deepEqual(await readdir(root), []);
   checks += 1;
   console.log(
