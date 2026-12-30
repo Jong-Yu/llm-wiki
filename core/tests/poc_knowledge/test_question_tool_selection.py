@@ -135,7 +135,11 @@ class ToolSelectionPromptTests(unittest.TestCase):
                  (grounding_prompt(self.handoff, [read_fixture()]), "88a07e2f87be5ec68a1c53a50c205bec3ed701677ee78f723371c3115b6cb95f")]
         for prompt, digest in cases:
             self.assertEqual(sha256(prompt.encode()).hexdigest(), digest)
-        self.assertEqual(sha256(canonical_json_bytes(STEP_SCHEMA)).hexdigest(),
+        # 근거 목록의 최대 개수만 64에서 1,024로 바뀌었다(D-244).
+        schema = deepcopy(STEP_SCHEMA)
+        self.assertEqual(schema["properties"]["evidence_ids"]["maxItems"], 1024)
+        schema["properties"]["evidence_ids"]["maxItems"] = 64
+        self.assertEqual(sha256(canonical_json_bytes(schema)).hexdigest(),
                          "77c322313fd3599193f6a12d79c8560b2865719870083e9c8f9c47f1ed1ac6ca")
         self.assertEqual(grounding_prompt(self.handoff, [read_fixture()]),
                          grounding_prompt(self.handoff, [read_fixture()], select_tools=False))

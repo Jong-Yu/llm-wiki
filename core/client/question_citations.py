@@ -11,9 +11,13 @@ from core.client.ai.contracts import AIAdapterError
 
 
 MAX_CITATIONS = 64
+MAX_ACCEPTED_CITATIONS = 100
+# 모델이 적는 목록은 넉넉히 받는다. 저장할 수는 본문 표식을 보고 위 한도로 줄인다.
+MAX_DECLARED_CITATIONS = 1024
 MAX_CONTENT_CHARACTERS = 65536
 MAX_IDENTIFIER_CHARACTERS = 80
 _MARKER = re.compile(r"\[\[([^\[\]\r\n]+)\]\]")
+_SPACED_MARKER = re.compile(r" ?" + _MARKER.pattern)
 _NUMERIC_MARKER = re.compile(r"\[\s*\d+\s*(?:(?:[,;]|[-–—])\s*\d+\s*)*\]")
 _FENCE = re.compile(r" {0,3}(?P<fence>`{3,}|~{3,})(?P<tail>[^\r\n]*)\Z")
 _LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n|$)")
@@ -95,6 +99,20 @@ def _masked(content, ranges):
 def written_evidence_ids(content):
     """본문에 적힌 근거 표식을 첫 등장 순서로 모은다. 고치지 않으며 검사는 render_evidence_citations가 한다."""
     return list(dict.fromkeys(_MARKER.findall(content)))
+
+
+def citation_limit(handoff):
+    """서버가 받는다고 알린 인용 수. 알리지 않은 예전 서버에는 64개까지 보낸다."""
+    limit = handoff.get("output", {}).get("max_citations", MAX_CITATIONS)
+    if type(limit) is not int or not MAX_CITATIONS <= limit <= MAX_ACCEPTED_CITATIONS:
+        raise AIAdapterError("question_input_invalid")
+    return limit
+
+
+def keep_first_citations(content, limit):
+    """서로 다른 근거가 한도를 넘으면 먼저 나온 것만 남기고 나머지 표식을 본문에서 뺀다. 문장은 바꾸지 않는다."""
+    kept = set(written_evidence_ids(content)[:limit])
+    return _SPACED_MARKER.sub(lambda match: match.group() if match.group(1) in kept else "", content)
 
 
 def render_evidence_citations(content, declared_ids, registry, *, limit=MAX_CITATIONS):

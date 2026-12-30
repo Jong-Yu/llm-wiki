@@ -1,4 +1,4 @@
-import { requestServer } from './serverFetch';
+import { requestServer, sendWhenFree } from './serverFetch';
 import { z } from 'zod';
 import { apiFailure, readApiJsonBody } from './readApi';
 import type { ApiFailure, ReadApiResult } from './readApi';
@@ -38,21 +38,39 @@ export function registrationUnknown(traceId?: string): ApiFailure {
   );
 }
 
-/** main이 정한 주소로 한 번만 전송하며 전송 오류/5xx는 성공 여부 미확인으로 보존합니다. */
+/** 저장소가 바빠 아무것도 저장하지 않은 응답인지 봅니다. */
+function storageBusy(status: number, value: unknown): boolean {
+  const parsed = metadataSchema.safeParse(value);
+  return (
+    status === 503 &&
+    parsed.success &&
+    parsed.data.error.code === 'storage_busy'
+  );
+}
+
+/** main이 정한 주소로 전송하며 전송 오류/5xx는 성공 여부 미확인으로 보존합니다. */
 export async function writeSourceApi(
   url: string,
   token: string,
   body: FormData | string,
   controller: AbortController,
 ): Promise<ReadApiResult> {
-  try {
+  const send = async (): Promise<{ response: Response; value: unknown }> => {
     const response = await requestServer(url, {
       method: 'POST',
       token,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]),
       body,
     });
-    const value = await readApiJsonBody(response);
+    return { response, value: await readApiJsonBody(response) };
+  };
+  try {
+    const { response, value } = await sendWhenFree(
+      send,
+      (sent: { response: Response; value: unknown }): boolean =>
+        storageBusy(sent.response.status, sent.value),
+      controller.signal,
+    );
     if ([200, 201, 202].includes(response.status)) return { ok: true, value };
     const parsed = metadataSchema.safeParse(value);
     const traceId = parsed.success ? parsed.data.meta.trace_id : undefined;

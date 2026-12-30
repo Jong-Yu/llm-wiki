@@ -8,7 +8,8 @@ from jsonschema import Draft202012Validator
 
 from core.common.json_codec import canonical_json_hash
 from core.client.ai.contracts import AIAdapterError
-from core.client.question_citations import MAX_CITATIONS, MAX_CONTENT_CHARACTERS, render_evidence_citations, written_evidence_ids
+from core.client.question_citations import (
+    MAX_CITATIONS, MAX_CONTENT_CHARACTERS, citation_limit, render_evidence_citations, written_evidence_ids)
 from core.client import question_interaction as interaction
 from core.client.question_source_prefetch import judgment_guide
 from core.modules.templates.render import INVALID_XML_TEXT, MAX_RESULT_CHARS
@@ -20,21 +21,12 @@ MAX_PART_CHARACTERS = 16000
 # core/modules/templates/tagged.py가 반복 표·조건 영역에 붙이는 위치 이름이다.
 _TABLE_LOCATION = "반복 표"
 _CHOICE_LOCATION = "조건 · "
-MAX_ACCEPTED_CITATIONS = 100
 _SNAPSHOT_MARKER = "\n\n[등록 템플릿 v1]\n"
 _CONTRACT_MARKER = "\n[템플릿 생성 계약]\n"
 
 
 def _invalid(code="ai_invalid_result"):
     raise AIAdapterError(code)
-
-
-def citation_limit(handoff):
-    """모델 목표는 64개로 두고, 서버가 더 받는다고 알린 만큼만 넘긴 근거를 허용한다."""
-    limit = handoff.get("output", {}).get("max_citations", MAX_CITATIONS)
-    if type(limit) is not int or not MAX_CITATIONS <= limit <= MAX_ACCEPTED_CITATIONS:
-        _invalid("question_input_invalid")
-    return limit
 
 
 def template_fields(detail, reference):
