@@ -247,7 +247,7 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_checked_answer_adds_a_missing_exception(self):
         content = "검증합니다. [[s1:2:2]] 점검 중에는 예외입니다. [[s1:5:5]]"
-        owner, adapter = self.checked({"gaps": ["예외 누락"], "content": content})
+        owner, adapter = self.checked({"gaps": ["예외 누락"], "edits": [], "content": content})
         result, prompt = await run_grounded_model(owner, adapter, self.handoff)
         self.assertIn("Except during maintenance.", prompt)
         self.assertEqual(result["evidence_ids"], ["s1:2:2", "s1:5:5"])
@@ -258,8 +258,8 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_draft_is_kept_when_nothing_is_missing_or_the_check_fails(self):
         for number, (value, expected) in enumerate((
-                ({"gaps": [], "content": None}, "kept"), (AIAdapterError("ai_timeout"), "failed"),
-                ({"gaps": ["x"], "content": "없는 근거 [[s9:9:9]]"}, "rejected"))):
+                ({"gaps": [], "edits": [], "content": None}, "kept"), (AIAdapterError("ai_timeout"), "failed"),
+                ({"gaps": ["x"], "edits": [], "content": "없는 근거 [[s9:9:9]]"}, "rejected"))):
             with self.subTest(expected):
                 self.root = Path(self.temp.name).resolve() / str(number)
                 owner, adapter = self.checked(value)
@@ -271,15 +271,57 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_revision_that_loses_its_citations_or_gives_no_reason_keeps_the_draft(self):
         for number, (value, expected) in enumerate((
-                ({"gaps": ["x"], "content": "인용이 사라진 답"}, "rejected"),
-                ({"gaps": ["  "], "content": "검증합니다. [[s1:5:5]]"}, "kept"),
-                ({"gaps": ["x"], "content": "닫히지 않은 표식 [[s1:2:2|구절\n입니다"}, "rejected"))):
+                ({"gaps": ["x"], "edits": [], "content": "인용이 사라진 답"}, "rejected"),
+                ({"gaps": ["  "], "edits": [], "content": "검증합니다. [[s1:5:5]]"}, "kept"),
+                ({"gaps": ["x"], "edits": [], "content": "닫히지 않은 표식 [[s1:2:2|구절\n입니다"}, "rejected"))):
             with self.subTest(number):
                 self.root = Path(self.temp.name).resolve() / f"keep{number}"
                 owner, adapter = self.checked(value)
                 result, _ = await run_grounded_model(owner, adapter, self.handoff)
                 self.assertEqual(result["value"]["content"], "검증합니다. [1]")
                 self.assertEqual(result["execution"]["question_answer_review"]["result"], expected)
+
+    async def test_edits_change_only_the_named_passages(self):
+        edits = [{"find": "[[s1:2:2]]", "replace": "[[s1:2:2]] 점검 중에는 예외입니다. [[s1:5:5]]"},
+                 {"find": "검증합니다.", "replace": "기본으로 검증합니다."}]
+        owner, adapter = self.checked({"gaps": ["예외 누락"], "edits": edits, "content": None})
+        result, _ = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertEqual(result["value"]["content"], "기본으로 검증합니다. [1] 점검 중에는 예외입니다. [2]")
+        self.assertEqual(result["execution"]["question_answer_review"], {"result": "revised", "gaps": 1})
+
+    async def test_edits_that_do_not_fit_the_draft_keep_it(self):
+        for number, edits in enumerate((
+                [{"find": "없는 구절", "replace": "x"}], [{"find": "검", "replace": "x"}, {"find": "검증", "replace": "y"}],
+                [{"find": "[", "replace": "x"}])):
+            with self.subTest(number):
+                self.root = Path(self.temp.name).resolve() / f"edit{number}"
+                owner, adapter = self.checked({"gaps": ["x"], "edits": edits, "content": None})
+                result, _ = await run_grounded_model(owner, adapter, self.handoff)
+                self.assertEqual(result["value"]["content"], "검증합니다. [1]")
+                self.assertEqual(result["execution"]["question_answer_review"]["result"], "rejected")
+
+    async def test_a_failed_topic_pick_stops_the_scan_running_beside_it(self):
+        self.pinned(4)
+        self.handoff["topic_wiki"] = True
+        started, stopped = asyncio.Event(), []
+
+        class Owner(FakeOwner):
+            async def query_evidence(self, query):
+                if query["action"] == "pinned_scan":
+                    started.set()
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        stopped.append(True)
+                        raise
+                if query["action"] == "topics":
+                    return {"index": ["a: 서명"], "found_by_words": []}
+                await started.wait()
+                raise QuestionClientError("question_run_conflict", 409)
+
+        with self.assertRaises(QuestionClientError):
+            await asyncio.wait_for(run_grounded_model(Owner(self.root / "run"), FakeAdapter([{"topics": ["a"]}]), self.handoff), 5)
+        self.assertEqual(stopped, [True])
 
     async def test_a_kept_thread_gets_only_new_evidence_and_is_closed(self):
         class ThreadAdapter(FakeAdapter):
@@ -293,7 +335,7 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
             async def close_thread(self):
                 self.closed += 1
 
-        owner, adapter = self.checked({"gaps": ["예외 누락"], "content": "검증합니다. [[s1:2:2]] 예외. [[s1:5:5]]"})
+        owner, adapter = self.checked({"gaps": ["예외 누락"], "edits": [], "content": "검증합니다. [[s1:2:2]] 예외. [[s1:5:5]]"})
         adapter = ThreadAdapter(adapter.values)
         result, prompt = await run_grounded_model(owner, adapter, self.handoff)
         self.assertIsNone(adapter.sent[0])

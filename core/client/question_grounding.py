@@ -1,4 +1,5 @@
 """작은 자료 안내에서 출발해 필요한 근거를 읽는 개인 질문 실행이다."""
+import asyncio
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -475,11 +476,7 @@ class _GroundedRun:
     async def run(self):
         if hasattr(self.adapter, "persist_session"):
             self.adapter.persist_session = False
-        needs_initial = await self.read_topic_pages() if question_topics.usable(self.handoff) else True
-        if needs_initial and self.handoff.get("contract_version") == "personal-question-v6":
-            await self.read_initial_evidence()
-        if question_parts.scan_limit(self.handoff):
-            await self.read_pinned_parts()
+        await self.read_prepared_evidence()
         if self.template_prefetch:
             written = await self.read_template_sources()
             if written is not None:
@@ -507,6 +504,24 @@ class _GroundedRun:
                 raise AIAdapterError("ai_invalid_result")
             await self.read(index, step)
         raise AIAdapterError("ai_invalid_result")
+
+    async def read_prepared_evidence(self):
+        """답하기 전 자료를 모은다. 문서 훑기는 위키 쪽 고르기의 결과를 쓰지 않으므로 함께 돌린다."""
+        scan = None
+        if question_parts.scan_limit(self.handoff):
+            scan = asyncio.create_task(question_parts.scan_parts(self.owner, self.adapter, self.handoff, self.count, self.reads))
+        try:
+            needs_initial = await self.read_topic_pages() if question_topics.usable(self.handoff) else True
+            if needs_initial and self.handoff.get("contract_version") == "personal-question-v6":
+                await self.read_initial_evidence()
+            if scan is not None:
+                self.add_pinned_parts(await scan)
+        except BaseException:
+            if scan is not None:
+                scan.cancel()
+                # 훑던 AI가 끝난 것을 확인한 뒤에 멈춘다. 먼저 난 오류를 그대로 알린다.
+                await asyncio.gather(scan, return_exceptions=True)
+            raise
 
     def count(self, execution):
         """모델 호출 한 번의 실행 정보와 토큰 사용량을 더한다."""
@@ -541,13 +556,11 @@ class _GroundedRun:
         append_evidence(query, response, self.registry, self.reads)
         self.automatic_reads.append({"action": "initial", "reason": "local_question_index", "evidence_sha256": digest})
 
-    async def read_pinned_parts(self):
-        """고정한 문서를 훑어 필요한 구절을 더한다. AI가 뒤에 두 번 더 찾아 읽을 자리는 남긴다."""
+    def add_pinned_parts(self, scan):
+        """훑어 고른 구절을 더한다. AI가 뒤에 두 번 더 찾아 읽을 자리는 남긴다."""
         before = len(self.reads)
         room = MAX_CONTEXT_BYTES - 2 * EVIDENCE_PAGE_BYTES - PINNED_ENVELOPE_BYTES - len(self.model_input(0)[0].encode())
-        report = await question_parts.read_parts(self.owner, self.adapter, self.handoff, self.registry, self.reads,
-                                                 self.count, room)
-        self.automatic_reads.append(report)
+        self.automatic_reads.append(question_parts.add_parts(scan, self.registry, self.reads, room))
         if len(self.reads) > before:
             self.handoff = {**self.handoff, "pinned_scan_read": True}
             self.max_reads = evidence_read_limit(self.handoff)

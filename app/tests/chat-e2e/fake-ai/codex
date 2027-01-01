@@ -327,7 +327,7 @@ def main():
     schema_path = option(arguments, "--output-schema")
     result_path = option(arguments, "--output-last-message")
     schema = json.load(open(schema_path, encoding="utf-8")) if schema_path else {}
-    scanning = set(schema.get("properties", {})) in ({"evidence_ids"}, {"gaps", "content"})
+    scanning = set(schema.get("properties", {})) in ({"evidence_ids"}, {"gaps", "edits", "content"})
     # 답을 쓰지 않는 보조 호출(검색어 확장·고정한 문서 훑기·쓴 답 점검)이다.
     searching = scanning or "terms" in schema.get("properties", {})
     log({"scenario": scenario, "resumed": resumed, "searching": searching, "arguments": arguments,
@@ -373,7 +373,7 @@ def main():
     if scenario == "도구호출" and not searching:
         emit({"type": "item.completed", "item": {"id": "i1", "type": "command_execution", "command": "ls"}})
     if "gaps" in schema.get("properties", {}):
-        value = {"gaps": [], "content": None}
+        value = {"gaps": [], "edits": [], "content": None}
     elif scanning:
         value = {"evidence_ids": [identifier for item in json.loads(prompt.rsplit("\n", 1)[-1])["documents"]
                                   for identifier in item["passages"]][:40]}

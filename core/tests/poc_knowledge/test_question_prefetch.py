@@ -580,7 +580,7 @@ class QuestionPrefetchHTTPTests(QuestionHTTP):
         with TemporaryDirectory() as directory:
             owner = HttpOwner(directory)
             adapter = FakeAdapter([{"evidence_ids": []}, step("answer", content=f"During drydock A does not use B [[{citation_id}]].",
-                                        evidence_ids=[citation_id]), {"gaps": [], "content": None}])
+                                        evidence_ids=[citation_id]), {"gaps": [], "edits": [], "content": None}])
             result, _ = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"], select_tools=True))
             self.assertEqual(len(adapter.calls), 3)
             self.assertIn(quote, adapter.calls[0]["prompt"])
