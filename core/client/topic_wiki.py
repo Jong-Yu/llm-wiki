@@ -58,6 +58,14 @@ PLACE_SCHEMA = _object(
     skipped=_array(_object(section=TEXT, reason=TEXT)))
 CROSS_SCHEMA = _object(conflicts=_array(_object(question=TEXT, facts=_array(TEXT))))
 
+# 그림은 글 사이에 도형 글자로만 남아 순서와 연결이 빠지기 쉽다. 쓰기와 다시 대조가 같은 기준을 쓴다.
+DIAGRAM_RULE = (
+    "- Diagrams: lines of labels joined by | or / are read from slide shapes in position order; the 도식 관계 list gives the arrows that were found. "
+    "They often hold what no sentence says: who sends what to whom and through what, numbered steps, which component has which function, schedule, "
+    "event or file. Keep that. State it as fact when a sentence or the 도식 관계 list shows it, or when step numbers with their labels do. When the "
+    "labels make one reading clearly the most likely, write that reading and end the statement with '(도식 배치로 추정)'. Otherwise leave the labels "
+    "out: do not describe where shapes sit, and do not write that a connection is not given.\n")
+
 
 def sections_text(sections, keys):
     return "\n\n".join(f"=== {key} ({sections[key]['name']}, {sections[key]['label']}) ===\n{sections[key]['text']}" for key in keys)
@@ -245,8 +253,8 @@ def glossary_text(terms, text, names=()):
              for term in terms if any(word.casefold() in lowered for word in [term["name"], *term["others"]])]
     if not lines:
         return decided_text(names, text)
-    return (decided_text(names, text) + "GLOSSARY (follow it): call each thing by its glossary name, and say which meaning is intended when a word has several. When the "
-            "section uses another name, write it once in parentheses after the glossary name. Never rename code identifiers, field, file or class "
+    return (decided_text(names, text) + "GLOSSARY (follow it): call a thing by its glossary name only where the section means exactly that; when the section uses a broader, "
+            "narrower or other word, keep its word. Say which meaning is intended when a word has several. When the section uses another name, write it once in parentheses after the glossary name. Never rename code identifiers, field, file or class "
             "names, commands, screen texts, quotes or numbers.\n" + "\n".join(lines) + "\n\n")
 
 
@@ -255,11 +263,17 @@ def page_prompt(topic, plan, sections, terms=(), names=()):
     return (RULES + DATA_NOTICE +
         f"TASK: Write the wiki page '{topic['title']}' ({topic['scope']}) from the sections below.\n"
         "facts: every fact in the sections that belongs to this topic.\n"
-        "- One fact = one statement that is understandable alone: name the subject, and keep every condition, exception, "
-        "actor, number, unit and negation. Keep planned, proposed, recommended and decided apart, as the source says.\n"
+        "- One fact = one rule, decision, step or description, understandable alone: name the subject, and carry in the same statement everything that "
+        "belongs to it: every condition, exception, actor, order, number, unit, negation and reason. Do not make separate facts of the parts of one rule, "
+        "and do not join different rules. Usually one or two sentences. Use as few words as the meaning allows: no introductions, no repetition of what "
+        "another fact says. Keep planned, proposed, recommended and decided apart, as the source says.\n"
         "- Combine what several sections say about the same thing into one statement with all their cites. Do not repeat facts.\n"
-        "- Diagram residue: labels joined by | or / come from slide shapes and their neighbours may be unrelated. Use them only "
-        "when the sentences or the 도식 관계 list confirm the meaning. Arrows marked 추정 are uncertain; say so or leave them out.\n"
+        + DIAGRAM_RULE +
+        "- A rule names its exception in the same statement, so that reading the rule alone does not mislead.\n"
+        "- A decision says why it was made (the problem, finding or objection behind it) and what it replaced. A task says who does it and by when.\n"
+        "- Keep the exact extent of the source: do not narrow, widen or explain a phrase with words the section does not have.\n"
+        "- Keep concrete examples, default values, table rows and names of events, files, fields and functions.\n"
+        "- Never mention another fact by its id in a statement.\n"
         "- heading: a short Korean group name, shared by facts that belong together. Order facts by group.\n"
         "- id: f1, f2, ... cites: section id plus quote, a phrase of 10-120 characters copied character for character from ONE line "
         "of that section that supports the statement. Give more than one cite when one phrase does not support it all.\n"
@@ -283,10 +297,14 @@ def review_prompt(topic, page, sections, terms=(), names=()):
     return (RULES + DATA_NOTICE +
         f"TASK: Check the draft wiki page '{topic['title']}' ({topic['scope']}) against its original sections. Be strict; the draft was "
         "written by another model and later answers will trust it without opening the original.\n"
-        "- replace: a fact that changed the meaning, dropped a condition, exception or actor, joined unrelated diagram labels, "
-        "stated a plan as done, or is listed under FAILED CHECKS. Return the full corrected fact with the same id.\n"
+        "- replace: a fact that changed the meaning, dropped a condition, exception or actor, narrowed or widened what the section says, replaced its "
+        "word with a glossary name of another meaning, presented a guessed diagram connection as certain, lost the exception of a rule or the reason of a "
+        "decision, stated a plan as done, or is listed under FAILED CHECKS. Return the full corrected fact with the same id.\n"
         "- remove: a fact the sections do not support, or a repeat of another fact.\n"
-        "- add: facts on this topic that the sections state and the draft lost. New ids starting with a1.\n"
+        "- add: facts on this topic that the sections state and the draft lost. Go through every section line by line, including diagram labels, "
+        "numbered steps, the 도식 관계 list, tables and examples, and check that each piece is in a fact. Put a lost piece into the fact it belongs to "
+        "with replace; add a fact only for what no fact covers. New ids starting with a1, with the heading of the group they belong to.\n"
+        + DIAGRAM_RULE +
         "- remove_interpretations: indexes of interpretations that do not follow from the facts they are based on.\n"
         "- Leave correct facts out of the result. Do not restyle.\n"
         "- quote: 10-120 characters copied character for character from one line of the cited section.\n\n"
@@ -296,12 +314,17 @@ def review_prompt(topic, page, sections, terms=(), names=()):
         "\n\nFAILED CHECKS:\n" + json.dumps(failures, ensure_ascii=False))
 
 
+# 한 번에 좁은 종류만 찾게 한다. 세 가지로 넓게 물으면 같은 자료에서도 절반쯤만 찾았다.
 CROSS_FOCUS = {
-    "values": "values: status codes, numbers, limits, versions, file, class, folder, module and API names, field sets, URL shapes, dates.",
+    "values": "values: different numbers, limits, periods, times, versions, status codes, field sets or URL shapes for the same thing.",
+    "names": "names: the same thing under different names, spellings or classifications: file, class, field, folder, module, component or service names, "
+             "and one section calling something by a term that another section defines as something else.",
     "duties": "duties: who owns, decides, stores, checks, displays or approves something; which component or service does it; scope "
               "(user, workspace, space, bundle); actor names and roles.",
-    "procedure": "procedure: order of steps, what is required, allowed, forbidden or recommended, conditions, exceptions, timing, "
-                 "what must be redeployed or changed, and examples, tests or decisions that break a rule stated elsewhere.",
+    "steps": "steps: order of steps, the moment something happens, what happens next, which screen opens, and what must be changed, rebuilt or redeployed.",
+    "rules": "rules: what is required, allowed, forbidden or recommended, its conditions and exceptions, from when to when it applies, and a narrower "
+             "document that changes a general rule without saying so.",
+    "examples": "examples: a code, test, scenario, table, diagram or file tree example that does something other than what a rule or another example says.",
 }
 
 
@@ -320,10 +343,14 @@ def cross_prompt(pages, focus):
 def conflict_check_prompt(candidates, sections):
     keys = dict.fromkeys(side["section"] for item in candidates for side in item["sides"])
     return (RULES + DATA_NOTICE +
-        "TASK: Decide which candidate conflicts are real, using the original sections. Keep a candidate only if its sides are about the "
-        "same case and following one means not following the other, or they state different values for the same thing. Drop it when "
-        "the sides fit together, one is a stated exception, it rests on guessing how diagram labels belong together, or it repeats "
-        "another candidate. Return the candidate indexes to keep, each with a question rewritten so it names the exact difference.\n\nSECTIONS:\n"
+        "TASK: Decide which candidate conflicts are real, using the original sections. Keep a candidate when a reader of one side and a reader of the "
+        "other would act, build, look something up or answer differently about the same case: different values, steps, owners, allowed actions, or "
+        "different names and classifications for one thing, including an example that does not follow the stated rule. Drop it when the sides fit "
+        "together, one is a stated exception or a stated replacement of the other, they are about different cases, the names differ only in capitals, "
+        "spacing or an obvious typo of a product or common word (but do keep differing file, class, field and path names), or it rests on guessing how "
+        "diagram labels belong together. When several candidates are about the same difference, keep only the one that shows both sides best. Judge "
+        "every candidate; do not drop one for being minor. Return the candidate indexes to keep, each with a question rewritten so it names the exact "
+        "difference.\n\nSECTIONS:\n"
         + sections_text(sections, [key for key in sections if key in keys]) + "\n\nCANDIDATES:\n"
         + json.dumps([{"index": index, **item} for index, item in enumerate(candidates)], ensure_ascii=False))
 

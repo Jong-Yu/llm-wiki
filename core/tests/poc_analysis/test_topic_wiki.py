@@ -150,7 +150,8 @@ class TopicWikiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for _ in range(2):
                 result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOCS))
-            self.assertEqual(len(calls), 10)
+            # 나누기·용어집·쓰기와 대조 2쪽씩·어긋남 확인에, 어긋남 종류마다 한 번
+            self.assertEqual(len(calls), 7 + len(wiki.CROSS_FOCUS))
             self.assertEqual([item["name"] for item in result["glossary"]], ["저장"])
             self.assertTrue(all("GLOSSARY" in prompt for prompt in calls if "Write the wiki page" in prompt))
             self.assertEqual(set(result["pages"]), {"save", "test"})
