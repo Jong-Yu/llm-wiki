@@ -10,13 +10,15 @@ import os
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.sensitive import mask_value
+from core.common.topic_relations import good_relation
 from core.common.topic_sections import askable_names, cited, fact_problems, name_pair, section_sources, split_documents, supported_conflicts
 from core.modules.analysis_inputs.contracts import InputConflictError, InputCorruptError, InputValidationError
 from core.modules.documents.store import RevisionConflictError
 
 _NAME = "_topics"
-# 저장 형식에 나중에 더한 용어 항목. 그 전에 저장한 위키에는 없으므로 읽을 때 빈 값으로 채운다.
+# 저장 형식에 나중에 더한 항목. 그 전에 저장한 위키에는 없으므로 읽을 때 빈 값으로 채운다.
 _ADDED_TERM_FIELDS = {"maybe_same": list}
+_ADDED_PAGE_FIELDS = {"relations": list}
 
 
 def matching_wiki(wiki, now):
@@ -31,6 +33,7 @@ def matching_wiki(wiki, now):
         pages[key] = {**page, "facts": facts,
             "conflicts": [item for item in page["conflicts"] if good(item["sides"])],
             "undecided": [item for item in page["undecided"] if good([item])],
+            "relations": [item for item in page["relations"] if item["fact"] in kept],
             "interpretations": [item for item in page["interpretations"] if set(item["based_on"]) <= kept]}
     glossary = [term for term in wiki["glossary"] if term["decided"] or good(term["cites"])]
     return {**wiki, "pages": pages, "glossary": glossary}, withheld
@@ -77,6 +80,9 @@ class TopicStore:
             for term in record["wiki"]["glossary"]:
                 for name, empty in _ADDED_TERM_FIELDS.items():
                     term.setdefault(name, empty())
+            for page in record["wiki"]["pages"].values():
+                for name, empty in _ADDED_PAGE_FIELDS.items():
+                    page.setdefault(name, empty())
         except (ValueError, KeyError, TypeError, AttributeError):
             raise InputCorruptError("The topic wiki record is inconsistent") from None
         return record, revision
@@ -235,6 +241,7 @@ class TopicStore:
             facts = {fact["id"] for fact in page["facts"]}
             if (len(facts) != len(page["facts"]) or any(fact_problems(fact, sections) for fact in page["facts"])
                     or not all(cited(item, sections) for item in page["undecided"])
+                    or not all(good_relation(item, facts) for item in page["relations"])
                     or any(not item["based_on"] or not set(item["based_on"]) <= facts for item in page["interpretations"])):
                 raise InputValidationError("Topic wiki facts do not match their evidence")
         if any(not term["decided"] and fact_problems({"text": "", "cites": term["cites"]}, sections) for term in wiki["glossary"]):

@@ -34,7 +34,7 @@ def _prompt(handoff, titles, part, items):
 
 
 async def scan_parts(owner, adapter, handoff, count, reads):
-    """묶음마다 AI가 고른 구절을 모은다. 위키 쪽을 고르는 동안 함께 돌 수 있게 다른 단계의 결과를 쓰지 않는다."""
+    """묶음마다 AI가 고른 구절을 모은다."""
     from core.client.question import QuestionClientError
 
     documents = handoff["basis"].get("documents", [])

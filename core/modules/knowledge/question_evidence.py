@@ -593,6 +593,32 @@ def _judgments(identifier, material):
     return _judgment_items(identifier, material, _history_items(identifier, material))
 
 
+def judged_relations(basis):
+    """문서마다 지금 쓸 수 있는 관계와 속성. 사람이 반려하거나 보류한 것은 빼고, 고친 것은 고친 값으로 준다."""
+    for identifier, material in _selected_materials(basis, None):
+        if not identifier.startswith("d"):
+            continue
+        for item in _claim_items(identifier, material):
+            if item["kind"] != "claim" or item["decision"] in ("reject", "defer"):
+                continue
+            value = item.get("reviewed_value") or item["source_value"]
+            evidence = value.get("evidence") or item["source_value"].get("evidence")
+            labels = {entity["id"]: entity.get("label", "") for entity in item["entities"]}
+            if isinstance(evidence, str) and evidence in material["content"]:
+                # 줄 번호가 없던 이전 형식은 구절이 처음 나온 줄을 쓴다.
+                start = material["content"].index(evidence)
+                evidence = {"start_line": _line_number(material["content"], start),
+                            "end_line": _line_number(material["content"], start + len(evidence) - 1)}
+            subject, target = value.get("subject"), value.get("object")
+            # 원문 구절만 가리키고 이름이 없는 쪽은 대상으로 쓰지 않는다.
+            if not isinstance(evidence, dict) or not isinstance(subject, str) or subject not in labels:
+                continue
+            yield {"material": "s" + identifier[1:], "start_line": evidence["start_line"], "end_line": evidence["end_line"],
+                   "subject": labels[subject], "predicate": value.get("predicate") or value.get("property") or "has_attribute",
+                   "object": labels.get(target, "") if isinstance(target, str) else "",
+                   "condition": (value.get("qualifiers") or {}).get("condition")}
+
+
 def judgment_groups(basis):
     """현재 판단과 그 판단이 붙은 주장을 한 묶음씩 준다."""
     groups = {}

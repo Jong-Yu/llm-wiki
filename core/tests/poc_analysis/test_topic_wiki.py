@@ -43,7 +43,13 @@ def line_answer(prompt, schema):
     if schema is wiki.AUDIT_SCHEMA:
         lines = re.findall(r"^\[(D\d+-\d+:\d+)\]", prompt, re.M)
         return {"lines": [{"line": line, "state": "full", "facts": ["f1"], "why": ""} for line in lines], "replace": [], "add": []}
+    if schema is wiki.RELATE_SCHEMA:
+        return {"relations": [relation(key) for key in re.findall(r"^\[(f\d+)\]", prompt, re.M)]}
     return {"lost": []} if schema is wiki.LOST_SCHEMA else None
+
+
+def relation(key, subject="저장", predicate="requires", target="권한"):
+    return {"fact": key, "subject": subject, "predicate": predicate, "object": target, "condition": ""}
 
 
 def page(*facts, **extra):
@@ -217,13 +223,28 @@ class TopicWikiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for _ in range(2):
                 result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOCS))
-            # 나누기·용어집·어긋남 확인에, 2쪽마다 쓰기·대조·줄 대조·빠짐 찾기, 어긋남 종류마다 한 번
-            self.assertEqual(len(calls), 11 + len(wiki.CROSS_FOCUS))
+            # 나누기·용어집·어긋남 확인에, 2쪽마다 쓰기·대조·줄 대조·빠짐 찾기·관계 붙이기, 어긋남 종류마다 한 번
+            self.assertEqual(len(calls), 13 + len(wiki.CROSS_FOCUS))
             self.assertEqual([item["name"] for item in result["glossary"]], ["저장"])
             self.assertTrue(all("GLOSSARY" in prompt for prompt in calls if "Write the wiki page" in prompt))
             self.assertEqual(set(result["pages"]), {"save", "test"})
             for page_value in result["pages"].values():
                 self.assertEqual([item["question"] for item in page_value["conflicts"]], ["403인가 500인가?"])
+
+    def test_facts_left_without_a_relation_are_asked_again(self):
+        answers, asked, events = [[relation("f1"), relation("f9"), relation("f2", predicate="invented")], [relation("f2")], []], [], []
+
+        class Builder(wiki.Builder):
+            async def ask(self, name, prompt, schema):
+                asked.append(re.findall(r"^\[(f\d+)\]", prompt, re.M))
+                return {"relations": answers[len(asked) - 1]}
+
+        facts = [fact(key, "저장에는 권한이 필요하다.", cite("D1-1", "x")) for key in ("f1", "f2")]
+        found = asyncio.run(Builder(None, ".", events.append).relate({"key": "save", "title": "저장"}, facts))
+        self.assertEqual((asked, [item["fact"] for item in found], events), ([["f1", "f2"], ["f2"]], ["f1", "f2"], []))
+        answers, asked[:] = [[], [], []], []
+        asyncio.run(Builder(None, ".", events.append).relate({"key": "save", "title": "저장"}, facts[:1]))
+        self.assertEqual(events, [{"type": "unlinked_facts", "topic": "save", "facts": ["f1"]}])
 
     def test_shifted_sections_keep_their_facts(self):
         old = wiki.section_sources(self.sections)
@@ -239,7 +260,7 @@ class TopicWikiTest(unittest.TestCase):
     def test_update_rewrites_only_topics_the_change_touches(self):
         topic = lambda key, *sections: {"key": key, "title": key, "scope": "x", "aliases": [], "sections": list(sections)}
         previous = {"plan": {"topics": [topic("save", "D1-1"), topic("test", "D1-2")], "skipped": []},
-                    "pages": {"save": page(GOOD), "test": page(OTHER)}, "glossary": [], "sources": wiki.section_sources(self.sections)}
+                    "pages": {"save": page(GOOD, relations=[relation("f1")]), "test": page(OTHER)}, "glossary": [], "sources": wiki.section_sources(self.sections)}
         changed = [{**DOCS[0], "content": DOC.replace("500을 반환", "501을 반환")}]
         new_fact = fact("f1", "권한 없는 저장은 501인지 확인한다.", cite("D1-2", "권한 없는 저장은 501을 반환하는지"))
         asked = []

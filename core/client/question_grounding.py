@@ -1,5 +1,4 @@
 """작은 자료 안내에서 출발해 필요한 근거를 읽는 개인 질문 실행이다."""
-import asyncio
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -506,22 +505,13 @@ class _GroundedRun:
         raise AIAdapterError("ai_invalid_result")
 
     async def read_prepared_evidence(self):
-        """답하기 전 자료를 모은다. 문서 훑기는 위키 쪽 고르기의 결과를 쓰지 않으므로 함께 돌린다."""
-        scan = None
+        """답하기 전 자료를 모은다. 위키와 온톨로지가 고정한 문서를 모두 담았으면 원문은 읽지 않는다."""
+        if question_topics.usable(self.handoff) and not await self.read_linked_facts():
+            return
+        if self.handoff.get("contract_version") == "personal-question-v6":
+            await self.read_initial_evidence()
         if question_parts.scan_limit(self.handoff):
-            scan = asyncio.create_task(question_parts.scan_parts(self.owner, self.adapter, self.handoff, self.count, self.reads))
-        try:
-            needs_initial = await self.read_topic_pages() if question_topics.usable(self.handoff) else True
-            if needs_initial and self.handoff.get("contract_version") == "personal-question-v6":
-                await self.read_initial_evidence()
-            if scan is not None:
-                self.add_pinned_parts(await scan)
-        except BaseException:
-            if scan is not None:
-                scan.cancel()
-                # 훑던 AI가 끝난 것을 확인한 뒤에 멈춘다. 먼저 난 오류를 그대로 알린다.
-                await asyncio.gather(scan, return_exceptions=True)
-            raise
+            self.add_pinned_parts(await question_parts.scan_parts(self.owner, self.adapter, self.handoff, self.count, self.reads))
 
     def count(self, execution):
         """모델 호출 한 번의 실행 정보와 토큰 사용량을 더한다."""
@@ -530,8 +520,8 @@ class _GroundedRun:
         if isinstance(report, dict):
             self.usage.extend(report.get("reports", [report]))
 
-    async def read_topic_pages(self):
-        """주제 위키에서 먼저 고른다. 처음 근거를 더 읽어야 하면 True를 돌려준다."""
+    async def read_linked_facts(self):
+        """온톨로지로 이어진 위키 문장을 읽는다. 원문을 더 읽어야 하면 True를 돌려준다."""
         self.handoff, picked, needs_initial = await question_topics.read_topics(
             self.owner, self.adapter, self.handoff, self.registry, self.reads)
         self.max_reads = evidence_read_limit(self.handoff)
@@ -540,7 +530,7 @@ class _GroundedRun:
         if self.reads:
             # 위키 문장은 원문을 다시 쓴 것이라 답변이 원문 구절을 따로 옮겨 적게 하지 않는다. 근거 줄은 서버가 이미 대조했다.
             self.check_quotes = False
-            self.automatic_reads.append({"action": "topic_pages", "reason": "topic_wiki",
+            self.automatic_reads.append({"action": "linked_facts", "reason": "topic_wiki",
                                          "topics": self.reads[-1]["query"]["topics"]})
         return needs_initial
 

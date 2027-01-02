@@ -50,8 +50,9 @@ def apply_edits(draft, edits):
 
 
 def enabled(handoff):
-    """서버가 접수 때 정한 질문만 점검한다. 이전 서버의 질문과, 정해진 형식으로 채우는 등록 양식은 점검하지 않는다."""
-    return "template_ref" not in handoff and handoff.get("output", {}).get("answer_check") is True
+    """서버가 접수 때 정한 질문만 점검한다. 이전 서버의 질문, 정해진 형식으로 채우는 등록 양식, 등록 때 이미 원문과
+    대조한 위키 문장만으로 쓴 답은 점검하지 않는다."""
+    return not handoff.get("linked_facts_only") and "template_ref" not in handoff and handoff.get("output", {}).get("answer_check") is True
 
 
 def sent_prompt(prompt, continuation, execution):

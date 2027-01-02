@@ -9,13 +9,13 @@ from unittest.mock import patch
 import httpx2
 from pydantic import BaseModel
 from core.api.v1.topics.schemas import Wiki
-from core.client.topic_wiki import AUDIT_SCHEMA, Builder
+from core.client.topic_wiki import AUDIT_SCHEMA, RELATE_SCHEMA, Builder
 from core.client.topic_wiki_sync import sync_topic_wiki
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.topic_sections import section_sources, split_documents
 from core.modules.analysis_inputs.contracts import InputConflictError
 from core.modules.documents.store import WikiStore
-from core.modules.topics.store import TopicStore, _ADDED_TERM_FIELDS
+from core.modules.topics.store import TopicStore, _ADDED_PAGE_FIELDS, _ADDED_TERM_FIELDS
 from core.tests.poc_storage.fixtures import signed_in_server
 
 BODY = "# 재시도\n\n## 기본\n\n푸시 재시도는 3회로 한다.\n\n## 예외\n\n선박 통신 단절 알림은 24시간까지 재시도한다.\n"
@@ -37,7 +37,7 @@ class TopicWikiHTTP(unittest.TestCase):
             "plan": {"topics": [{"key": "retry", "title": "재시도", "scope": "재시도 횟수", "aliases": [], "sections": list(sections)}],
                      "skipped": []},
             "pages": {"retry": {
-                "aliases": ["리트라이"], "conflicts": [], "undecided": [], "links": [],
+                "aliases": ["리트라이"], "conflicts": [], "undecided": [], "links": [], "relations": [],
                 "facts": [{"id": "f1", "heading": "횟수", "text": "푸시 재시도는 3회다.",
                            "cites": [cite(self.basic, "푸시 재시도는 3회로 한다")]},
                           {"id": "f2", "heading": "예외", "text": "통신 단절 알림은 24시간까지 재시도한다.",
@@ -151,7 +151,7 @@ class TopicWikiHTTP(unittest.TestCase):
                     nested |= optional(kind, seen)
                 waiting += get_args(kind)
             return found | nested
-        self.assertEqual(optional(Wiki, set()), {("Term", name) for name in _ADDED_TERM_FIELDS})
+        self.assertEqual(optional(Wiki, set()), {("Term", name) for name in _ADDED_TERM_FIELDS} | {("Page", name) for name in _ADDED_PAGE_FIELDS})
 
     def test_decided_terms_and_document_numbers_stay(self):
         revision = self.publish().json()["data"]["revision"]
@@ -239,6 +239,8 @@ class TopicWikiHTTP(unittest.TestCase):
         async def ask(builder, name, prompt, schema):
             asked.append(name)
             self.assertNotIn("Qx7!mZ92kLp0", prompt)
+            if schema is RELATE_SCHEMA:
+                return {"relations": [{"fact": item, "subject": "재시도", "predicate": "has_attribute", "object": "횟수", "condition": ""} for item in ("f1", "f2")]}
             if schema is AUDIT_SCHEMA:
                 return {"lines": [], "replace": [], "add": []}
             page = {**self.wiki["pages"]["retry"], "facts": [item for item in self.wiki["pages"]["retry"]["facts"] if "24시간" in prompt or item["id"] == "f1"]}

@@ -38,6 +38,14 @@ class Interpretation(Model):
     based_on: list[Name] = Field(min_length=1, max_length=50)
 
 
+class Relation(Model):
+    fact: Name
+    subject: str = Field(min_length=1, max_length=120)
+    predicate: str = Field(min_length=1, max_length=40)
+    object: str = Field(min_length=1, max_length=120)
+    condition: str = Field(max_length=2000)
+
+
 class Link(Model):
     topic: Key
     why: Text
@@ -50,6 +58,8 @@ class Page(Model):
     undecided: list[CitedText] = Field(max_length=500)
     interpretations: list[Interpretation] = Field(max_length=500)
     links: list[Link] = Field(max_length=200)
+    # 관계를 모르는 이전 앱이 올린 위키도 받는다.
+    relations: list[Relation] = Field(default_factory=list, max_length=20000)
 
 
 class Topic(Model):

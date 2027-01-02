@@ -300,29 +300,6 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["value"]["content"], "검증합니다. [1]")
                 self.assertEqual(result["execution"]["question_answer_review"]["result"], "rejected")
 
-    async def test_a_failed_topic_pick_stops_the_scan_running_beside_it(self):
-        self.pinned(4)
-        self.handoff["topic_wiki"] = True
-        started, stopped = asyncio.Event(), []
-
-        class Owner(FakeOwner):
-            async def query_evidence(self, query):
-                if query["action"] == "pinned_scan":
-                    started.set()
-                    try:
-                        await asyncio.Event().wait()
-                    except asyncio.CancelledError:
-                        stopped.append(True)
-                        raise
-                if query["action"] == "topics":
-                    return {"index": ["a: 서명"], "found_by_words": []}
-                await started.wait()
-                raise QuestionClientError("question_run_conflict", 409)
-
-        with self.assertRaises(QuestionClientError):
-            await asyncio.wait_for(run_grounded_model(Owner(self.root / "run"), FakeAdapter([{"topics": ["a"]}]), self.handoff), 5)
-        self.assertEqual(stopped, [True])
-
     async def test_a_kept_thread_gets_only_new_evidence_and_is_closed(self):
         class ThreadAdapter(FakeAdapter):
             keep_thread, closed, sent = False, 0, ()

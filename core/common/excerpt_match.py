@@ -4,6 +4,7 @@
 순서대로 찾는다. 일치는 문장 의미의 검증이 아니다.
 """
 
+from functools import lru_cache
 import re
 import unicodedata
 
@@ -14,6 +15,8 @@ _IGNORED = set("\"'“”‘’「」『』《》〈〉`*_|")
 _STRIKE = re.compile(r"(?<![~\\])~~(?![\s~])((?:[^~\r\n]|~(?!~))+)(?<![\s\\])~~(?!~)")
 
 
+# 위키 문장의 근거 줄을 찾을 때 같은 줄을 여러 번 견준다.
+@lru_cache(maxsize=16384)
 def normalized(text):
     # 짝이 맞는 취소선만 걷어 내고 10~20일 같은 범위 기호는 보존한다.
     value = unicodedata.normalize("NFKC", _STRIKE.sub(r"  \1  ", text)).casefold()

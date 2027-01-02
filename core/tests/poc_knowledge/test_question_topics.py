@@ -10,9 +10,11 @@ from uuid import uuid4
 
 from core.client.question_grounding import run_grounded_model
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.topic_relations import entity_key
 from core.common.topic_sections import section_sources, split_documents
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
+from core.modules.topics.linked import Links
 from core.modules.topics.store import TopicStore
 from core.tests.poc_knowledge.question_http import QuestionHTTP
 from core.tests.poc_knowledge.test_question_grounding_client import FakeAdapter, FakeOwner, evidence, handoff_fixture, step
@@ -30,6 +32,8 @@ def wiki_for(store):
     return {"documents": [{key: documents[0][key] for key in ("id", "document", "revision")}],
         "plan": {"topics": [{"key": "retry", "title": "재시도", "scope": "재시도 횟수", "aliases": [], "sections": list(sections)}], "skipped": []},
         "pages": {"retry": {"aliases": ["리트라이"], "links": [], "undecided": [],
+            "relations": [{"fact": "f1", "subject": "푸시 재시도", "predicate": "has_attribute", "object": "3회", "condition": ""},
+                          {"fact": "f2", "subject": "위성 두절", "predicate": "requires", "object": "재전송", "condition": "24시간까지"}],
             "facts": [{"id": "f1", "heading": "횟수", "text": f"푸시 재시도는 3회다({basic}).", "cites": [cite(basic, "푸시 재시도는 3회로 한다")]},
                       {"id": "f2", "heading": "예외", "text": "통신 단절은 24시간까지 한다.", "cites": [cite(exception, "24시간까지 재시도한다")]}],
             "conflicts": [{"question": "몇 회인가?", "sides": [{"text": "3회", **cite(basic, "푸시 재시도는 3회로 한다")},
@@ -84,12 +88,31 @@ class TopicEvidenceHTTP(QuestionHTTP):
         self.assertIn("## AI의 해석", text)
         self.assertEqual(result["terms"], ["푸시 재시도 (= 리트라이): 다시 보내는 일"])
 
+    def test_linked_facts_follow_the_ontology_to_the_original_lines(self):
+        self.publish()
+        run = self.start(text="위성이 끊기면 얼마나 오래 다시 보내나?")
+        self.assertEqual(self.topics(run, "topic_map")["map"], ["retry: 재시도 | 3회, 위성 두절, 재전송, 푸시 재시도"])
+        result = self.topics(run, "linked_facts", topics=["retry"], entities=["위성 두절"], words=["재전송"])
+        self.assertIn("통신 단절은 24시간까지 한다. [[", result["pages"][0]["text"])
+        marker = next(item["evidence_id"] for item in result["citations"] if "24시간" in item["citation"]["quote"])
+        self.assertEqual(result["relations"], [f"위성 두절 -requires-> 재전송 (24시간까지) [[{marker}]]"])
+
+    def test_document_relations_reach_the_wiki_fact_of_the_same_line(self):
+        content = self.store.read("a.md").content
+        line = content[:content.index(RELATIONS[0]["evidence"])].count("\n") + 1
+        basis = {"documents": [{"content": content, "knowledge": ReviewStore(self.store).query("a.md"), "source_revision": "0" * 64}]}
+        fact = {"id": "f1", "heading": "관계", "text": "관계 문장"}
+        links = Links([("a", fact, [f"s1:{line}:{line}"])], {"a": {"relations": []}}, [], basis)
+        labels = {entity["id"]: entity["label"] for entity in ENTITIES}
+        self.assertIn(entity_key(labels[RELATIONS[0]["subject"]]), links.by_fact[0])
+
     def test_wiki_saved_before_name_questions_still_answers(self):
         self.publish()
         path = TopicStore(self.store).path
         record = json.loads(path.read_bytes())
         for term in record["wiki"]["glossary"]:
             del term["maybe_same"]
+        del record["wiki"]["pages"]["retry"]["relations"]
         path.write_bytes(canonical_json_bytes(record))
         run = self.start(text="푸시 재시도는 몇 번?")
         self.assertEqual(len(self.topics(run, "topics")["index"]), 1)
@@ -145,42 +168,55 @@ class TopicEvidenceHTTP(QuestionHTTP):
         self.assertNotIn("AI의 해석", text)
 
 
-PAGE = {"kind": "topic_wiki", "action": "topic_pages", "pages": [{"topic": "retry", "title": "재시도", "text": "- 3회다. [[s1:2:2]]"}],
-        "facts_on_other_pages": [], "terms": [], "omitted_pages": [], "documents_not_in_wiki": [],
+PAGE = {"kind": "topic_wiki", "action": "linked_facts", "pages": [{"topic": "retry", "title": "재시도", "text": "- 3회다. [[s1:2:2]]"}],
+        "relations": ["푸시 재시도 -has_attribute-> 3회 [[s1:2:2]]"], "terms": [], "documents_not_in_wiki": [],
         "evidence_ids": ["s1:2:2"], "citations": evidence()["citations"]}
-INDEX = {"kind": "topic_wiki", "action": "topics", "index": ["retry: 재시도 | 횟수 | - | 횟수"], "found_by_words": [],
-         "omitted_topics": 0, "documents_not_in_wiki": [], "evidence_ids": [], "citations": []}
+MAP = {"kind": "topic_wiki", "action": "topic_map", "map": ["retry: 재시도 | 푸시 재시도"],
+       "documents_not_in_wiki": [], "evidence_ids": [], "citations": []}
 ANSWER = step("answer", content="3회입니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])
 
 
+def pick(topics, entities=()):
+    return {"topics": topics, "entities": list(entities), "words": []}
+
+
 class TopicFlow(unittest.TestCase):
-    def run_question(self, answers, responses, **options):
+    def run_question(self, answers, responses, output=None, **options):
         handoff = {**handoff_fixture(), "topic_wiki": True}
+        handoff["output"] = {**handoff.get("output", {}), **(output or {})}
         with TemporaryDirectory() as folder:
             owner, adapter = FakeOwner(Path(folder).resolve() / "run", responses), FakeAdapter(answers)
             result, _ = asyncio.run(run_grounded_model(owner, adapter, handoff, **options))
         return owner, adapter, result
 
-    def test_answers_from_whole_pages_without_searching(self):
-        owner, adapter, result = self.run_question([{"topics": ["retry", "ghost"]}, ANSWER], [INDEX, PAGE], select_tools=True)
-        self.assertEqual([query["action"] for query in owner.queries], ["topics", "topic_pages"])
-        self.assertEqual(owner.queries[1]["topics"], ["retry"])
+    def test_answers_from_linked_facts_without_the_original_or_a_second_check(self):
+        owner, adapter, result = self.run_question([pick(["retry", "ghost"], ["푸시 재시도"]), ANSWER], [MAP, PAGE], select_tools=True,
+                                                   output={"max_pinned_scans": 4, "answer_check": True})
+        self.assertEqual([query["action"] for query in owner.queries], ["topic_map", "linked_facts"])
+        self.assertEqual((owner.queries[1]["topics"], owner.queries[1]["entities"]), (["retry"], ["푸시 재시도"]))
         self.assertEqual(result["value"]["content"], "3회입니다. [1]")
-        prompt = adapter.calls[1]["prompt"]
-        self.assertIn("- 3회다. [[s1:2:2]]", prompt)
-        self.assertNotIn("citations\":[{", prompt)
-        self.assertIn("There are 4 further evidence queries available.", prompt)
+        self.assertEqual(len(adapter.calls), 2)
+        self.assertIn("푸시 재시도 -has_attribute-> 3회 [[s1:2:2]]", adapter.calls[1]["prompt"])
+        self.assertNotIn("citations\":[{", adapter.calls[1]["prompt"])
+
+    def test_documents_missing_from_the_wiki_are_still_read(self):
+        scan = {"items": [], "evidence_ids": [], "citations": [], "documents_partly_read": [], "next_offset": None}
+        owner, adapter, _ = self.run_question([pick(["retry"]), ANSWER, {"gaps": [], "edits": [], "content": None}],
+                                              [MAP, {**PAGE, "documents_not_in_wiki": ["new.md"]}, scan],
+                                              output={"max_pinned_scans": 4, "answer_check": True})
+        self.assertEqual([query["action"] for query in owner.queries], ["topic_map", "linked_facts", "pinned_scan"])
+        self.assertEqual(len(adapter.calls), 3)
 
     def test_uses_the_existing_flow_when_the_wiki_has_no_topic(self):
         read = step("read", material_id="d1", start_line=2, line_count=1)
-        owner, _, result = self.run_question([{"topics": []}, read, ANSWER], [INDEX, evidence()], select_tools=True)
-        self.assertEqual([query["action"] for query in owner.queries], ["topics", "read"])
+        owner, _, result = self.run_question([pick([]), read, ANSWER], [MAP, evidence()], select_tools=True)
+        self.assertEqual([query["action"] for query in owner.queries], ["topic_map", "read"])
         self.assertEqual(result["value"]["content"], "3회입니다. [1]")
 
-    def test_opens_the_original_when_the_page_lacks_detail(self):
+    def test_searches_only_when_the_facts_lack_a_part(self):
         read = step("read", material_id="d1", start_line=2, line_count=1)
-        owner, _, result = self.run_question([{"topics": ["retry"]}, read, ANSWER], [INDEX, PAGE, evidence()], report_support=False, cache_layout=True)
-        self.assertEqual([query["action"] for query in owner.queries], ["topics", "topic_pages", "read"])
+        owner, _, result = self.run_question([pick(["retry"]), read, ANSWER], [MAP, PAGE, evidence()], report_support=False, cache_layout=True)
+        self.assertEqual([query["action"] for query in owner.queries], ["topic_map", "linked_facts", "read"])
 
 
 if __name__ == "__main__":
