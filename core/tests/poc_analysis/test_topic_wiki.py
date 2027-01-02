@@ -1,5 +1,6 @@
 import asyncio
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -35,6 +36,14 @@ def fact(key, text, *cites):
 GOOD = fact("f1", "권한이 없으면 403을 반환한다.", cite("D1-1", "권한이 없으면 403을 반환합니다"))
 OTHER = fact("f1", "권한 없는 저장은 500인지 확인한다.", cite("D1-2", "권한 없는 저장은 500을 반환하는지"))
 EMPTY_REVIEW = {"replace": [], "remove": [], "add": [], "remove_interpretations": []}
+
+
+def line_answer(prompt, schema):
+    """빠짐 대조에서 모든 줄이 f1에 들어갔다고 답한다. 빠짐 찾기는 찾은 것이 없다고 답한다."""
+    if schema is wiki.AUDIT_SCHEMA:
+        lines = re.findall(r"^\[(D\d+-\d+:\d+)\]", prompt, re.M)
+        return {"lines": [{"line": line, "state": "full", "facts": ["f1"], "why": ""} for line in lines], "replace": [], "add": []}
+    return {"lost": []} if schema is wiki.LOST_SCHEMA else None
 
 
 def page(*facts, **extra):
@@ -80,7 +89,9 @@ class TopicWikiTest(unittest.TestCase):
             model = None
 
             async def run(self, *, prompt, schema, directory):
-                if schema is wiki.PAGE_SCHEMA:
+                if line := line_answer(prompt, schema):
+                    value = line
+                elif schema is wiki.PAGE_SCHEMA:
                     value = page(bad)
                 elif "FAILED FACTS" in prompt:
                     value = {**EMPTY_REVIEW, "replace": [{"fact": GOOD, "problem": "숫자"}]}
@@ -92,6 +103,60 @@ class TopicWikiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             result = asyncio.run(wiki.Builder(Adapter(), folder).page(topic, {"topics": [topic]}, self.sections))
         self.assertEqual((result["facts"], result["dropped"]), ([GOOD], []))
+
+    def audited(self, sections, keys, draft, answers):
+        """answers는 부르는 순서대로 주는 답. (페이지, 부른 이름과 글, 알림)을 돌려준다."""
+        topic = {"key": "save", "title": "저장", "scope": "범위", "aliases": [], "sections": keys}
+        plan = {"topics": [topic, {**topic, "key": "test", "title": "시험", "sections": []}]}
+        calls, events, answers = [], [], iter(answers)
+
+        class Builder(wiki.Builder):
+            async def ask(self, name, prompt, schema):
+                calls.append((name, prompt))
+                return next(answers)
+
+        with tempfile.TemporaryDirectory() as work:
+            result = asyncio.run(Builder(None, work, events.append).audit(topic, draft, plan, sections))
+        return result, calls, events
+
+    def test_every_source_line_is_asked_until_it_is_proved(self):
+        verdict = lambda line, state="full", facts=("f1",), why="": {"line": line, "state": state, "facts": list(facts), "why": why}
+        title = verdict("D1-1:1", "empty", (), "제목")
+        added = fact("x1", "권한이 없으면 403을 반환한다.", cite("D1-1", "권한이 없으면 403을 반환합니다"))
+        draft = page(fact("f1", "권한이 없으면 오류를 반환한다.", cite("D1-1", "권한이 없으면 403을 반환합니다")))
+        # 답하지 않은 줄, 이 절을 받지 않는 주제로 미룬 줄, 이름·숫자가 빠진 줄을 코드가 되묻는다.
+        for first, mark in (([title], "D1-1:2"), ([title, verdict("D1-1:2", "other", (), "test")], "WHOSE PAGE DOES NOT RECEIVE"),
+                            ([title, verdict("D1-1:2", facts=("f9",))], "D1-1:2"), ([title, verdict("D1-1:2")], '"403"')):
+            result, calls, events = self.audited(self.sections, ["D1-1"], draft, [
+                {"lines": first, "replace": [], "add": []},
+                {"lines": [verdict("D1-1:2", "fixed", ("x1",))], "replace": [], "add": [added]}, {"lost": []}])
+            self.assertEqual([name for name, _ in calls], ["audit0-save", "audit1-save", "lost0-save"])
+            self.assertIn(mark, calls[1][1].split("PAGE FACTS:")[1])
+            self.assertEqual(calls[1][1].split("LINES TO JUDGE:\n")[1], "D1-1:2")
+            self.assertEqual([item["id"] for item in result["facts"]], ["f1", "x1"])
+            self.assertEqual(events, [])
+
+    def test_lost_pieces_are_fixed_and_a_bad_fix_keeps_the_fact(self):
+        answer = {"lines": [{"line": "D1-1:1", "state": "empty", "facts": [], "why": "제목"},
+                            {"line": "D1-1:2", "state": "full", "facts": ["f1"], "why": ""}], "replace": [], "add": []}
+        found = {"lost": [{"line": "D1-1:2", "missing": "조건"}, {"line": "D9-9:1", "missing": "없는 줄"}]}
+        fix = lambda text: {"replace": [{"fact": {**GOOD, "text": text}, "problem": "조건"}], "add": []}
+        result, calls, _ = self.audited(self.sections, ["D1-1"], page(GOOD), [answer, found, fix("권한이 없을 때만 403을 반환한다.")])
+        self.assertEqual(result["facts"][0]["text"], "권한이 없을 때만 403을 반환한다.")
+        self.assertNotIn("D9-9", calls[-1][1])
+        result, _, events = self.audited(self.sections, ["D1-1"], page(GOOD), [answer, found, fix("404를 반환한다."), {**EMPTY_REVIEW, **fix("405를 반환한다.")}])
+        self.assertEqual(result["facts"], [GOOD])
+        self.assertEqual(events, [{"type": "unproved_lines", "topic": "save", "lines": [], "rejected": 1}])
+
+    def test_shape_numbers_are_hidden_but_quotes_still_match_the_source(self):
+        sections = wiki.split_documents([{"id": 1, "document": "a.md", "content":
+            "## 슬라이드 1 · 흐름\n\n### 포함 관계 (위치로 추정)\n\n- 선박 포털 [id=12] → 알림 서비스 [id=31] 전송\n\n| --- | --- |"}])
+        lines = wiki.source_lines(sections, list(sections))
+        self.assertEqual(list(lines.values())[1:], ["- 선박 포털 → 알림 서비스 전송"])
+        shown = fact("f1", "선박 포털이 알림 서비스로 보낸다.", cite("D1-1", "선박 포털 → 알림 서비스 전송"))
+        self.assertTrue(wiki.fact_problems(shown, sections))
+        self.assertEqual(wiki.fact_problems(wiki.mend_quotes([shown], sections)[0], sections), [])
+        self.assertEqual(wiki.lost_names("audit.jar 2.4.0", page(fact("f1", "Audit.jar를 쓴다."))), ["2.4.0"])
 
     def test_decided_terms_win_over_the_ai(self):
         decided = [{**term("저장", "세이브"), "meaning": "사람이 정한 뜻", "cites": []}]
@@ -133,7 +198,9 @@ class TopicWikiTest(unittest.TestCase):
 
             async def run(self, *, prompt, schema, directory):
                 calls.append(prompt)
-                if schema is wiki.PLAN_SCHEMA:
+                if line := line_answer(prompt, schema):
+                    value = line
+                elif schema is wiki.PLAN_SCHEMA:
                     value = {"topics": topics, "skipped": []}
                 elif schema is wiki.GLOSSARY_SCHEMA:
                     value = {"terms": [term("저장", "세이브"), term("없는 근거", quote="원문에 없는 구절입니다")]}
@@ -150,8 +217,8 @@ class TopicWikiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for _ in range(2):
                 result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOCS))
-            # 나누기·용어집·쓰기와 대조 2쪽씩·어긋남 확인에, 어긋남 종류마다 한 번
-            self.assertEqual(len(calls), 7 + len(wiki.CROSS_FOCUS))
+            # 나누기·용어집·어긋남 확인에, 2쪽마다 쓰기·대조·줄 대조·빠짐 찾기, 어긋남 종류마다 한 번
+            self.assertEqual(len(calls), 11 + len(wiki.CROSS_FOCUS))
             self.assertEqual([item["name"] for item in result["glossary"]], ["저장"])
             self.assertTrue(all("GLOSSARY" in prompt for prompt in calls if "Write the wiki page" in prompt))
             self.assertEqual(set(result["pages"]), {"save", "test"})
@@ -180,6 +247,8 @@ class TopicWikiTest(unittest.TestCase):
         class Builder(wiki.Builder):
             async def ask(self, name, prompt, schema):
                 asked.append(name)
+                if line := line_answer(prompt, schema):
+                    return line
                 return {"place": {"place": [{"section": "D1-2", "topics": ["test"]}], "topics": [], "skipped": []},
                         "glossary-update": {"terms": []}, "write-test": page(new_fact), "review-test": EMPTY_REVIEW}.get(name, {"conflicts": []})
 

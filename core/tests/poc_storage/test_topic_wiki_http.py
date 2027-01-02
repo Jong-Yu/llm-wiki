@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx2
 from pydantic import BaseModel
 from core.api.v1.topics.schemas import Wiki
-from core.client.topic_wiki import Builder
+from core.client.topic_wiki import AUDIT_SCHEMA, Builder
 from core.client.topic_wiki_sync import sync_topic_wiki
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.topic_sections import section_sources, split_documents
@@ -239,6 +239,8 @@ class TopicWikiHTTP(unittest.TestCase):
         async def ask(builder, name, prompt, schema):
             asked.append(name)
             self.assertNotIn("Qx7!mZ92kLp0", prompt)
+            if schema is AUDIT_SCHEMA:
+                return {"lines": [], "replace": [], "add": []}
             page = {**self.wiki["pages"]["retry"], "facts": [item for item in self.wiki["pages"]["retry"]["facts"] if "24시간" in prompt or item["id"] == "f1"]}
             topics = [{**self.wiki["plan"]["topics"][0], "sections": ["D1-1", "D1-2", "D1-3"]}]
             return {"plan": {"topics": topics, "skipped": []}, "glossary": {"terms": self.wiki["glossary"]},
